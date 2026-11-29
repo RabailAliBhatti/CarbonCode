@@ -266,6 +266,7 @@ export const OutputPanel: React.FC<OutputPanelProps> = ({
     const [cursorPos, setCursorPos] = useState(0)
     const [dosAcknowledged, setDosAcknowledged] = useState(false)
     const [showConsoleSettings, setShowConsoleSettings] = useState(false)
+    const [copiedOutput, setCopiedOutput] = useState(false)
     const inputRef = useRef<HTMLInputElement>(null)
     const outputRef = useRef<HTMLDivElement>(null)
     const consoleSettingsRef = useRef<HTMLDivElement>(null)
@@ -651,6 +652,36 @@ export const OutputPanel: React.FC<OutputPanelProps> = ({
                         </div>
                     )}
 
+                    {/* Copy Output button */}
+                    {(hasOutput || hasErrors) && (
+                        <button
+                            onClick={() => {
+                                const text = [result?.output, result?.error].filter(Boolean).join('\n')
+                                if (text && navigator.clipboard?.writeText) {
+                                    void navigator.clipboard.writeText(text)
+                                    setCopiedOutput(true)
+                                    setTimeout(() => setCopiedOutput(false), 1800)
+                                }
+                            }}
+                            className={`w-7 h-7 flex items-center justify-center rounded-md transition-colors ${
+                                copiedOutput
+                                    ? 'text-emerald-400 bg-emerald-500/15'
+                                    : 'text-carbon-text-muted hover:text-carbon-text-primary hover:bg-carbon-elevated'
+                            }`}
+                            title={copiedOutput ? 'Copied Output!' : 'Copy Output to Clipboard'}
+                        >
+                            {copiedOutput ? (
+                                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                                </svg>
+                            ) : (
+                                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 5H6a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2v-1M8 5a2 2 0 002 2h2a2 2 0 002-2M8 5a2 2 0 012-2h2a2 2 0 012 2" />
+                                </svg>
+                            )}
+                        </button>
+                    )}
+
                     {/* Clear button */}
                     {onClear && (
                         <button
@@ -748,7 +779,7 @@ export const OutputPanel: React.FC<OutputPanelProps> = ({
                     }
                 }}
                 className={`flex-1 overflow-y-auto p-3.5 font-mono select-text leading-relaxed scrollbar-thin relative outline-none ${
-                    isRunning ? 'cursor-text' : ''
+                    isRunning ? 'cursor-text ring-1 ring-inset ring-carbon-accent/40' : ''
                 } ${isDos ? 'font-mono' : ''}`}
                 style={{
                     fontSize: `${fontSize}px`,
@@ -781,6 +812,20 @@ export const OutputPanel: React.FC<OutputPanelProps> = ({
                 ) : result || isRunning ? (
                     effectiveTab === 'output' ? (
                         <>
+                            {/* Integrated Mode Interactive Stdin Prompt Indicator */}
+                            {consoleMode === 'integrated' && isRunning && (
+                                <div
+                                    onClick={() => inputRef.current?.focus()}
+                                    className="mb-2 px-2.5 py-1 rounded-md bg-carbon-accent/10 border border-carbon-accent/30 text-[11px] font-sans text-carbon-accent flex items-center justify-between gap-2 cursor-text"
+                                >
+                                    <span className="flex items-center gap-1.5">
+                                        <span className="w-1.5 h-1.5 rounded-full bg-carbon-success animate-pulse" />
+                                        <span>Program running — type input here and press <kbd className="px-1 rounded bg-carbon-bg border border-carbon-border font-mono text-[10px]">Enter</kbd></span>
+                                    </span>
+                                    <span className="text-[10px] opacity-80 hidden sm:inline">Ctrl+C to stop</span>
+                                </div>
+                            )}
+
                             {/* External Console Mode Status Notice */}
                             {consoleMode === 'external' && isRunning && (
                                 <div className="p-3 mb-3 rounded-lg border border-carbon-accent/40 bg-carbon-accent/10 flex items-start gap-3">

@@ -14,6 +14,13 @@ import {
 import { getPythonCompletionItems } from '../utils/pythonIntellisense'
 import { resolveDefinition, findSymbolReferences } from '../utils/symbolNavigation'
 import { formatDocument } from '../utils/codeFormatter'
+import {
+    buildMonacoFontFamily,
+    EditorFontFamily,
+    EditorThemeId,
+    registerMonacoThemes,
+    resolveMonacoTheme
+} from '../utils/monacoThemes'
 
 // Configure Monaco loader to use local distribution for 100% offline support
 loader.config({
@@ -158,119 +165,9 @@ interface EditorProps {
     onToggleSearch?: () => void
     onToggleSplit?: () => void
     isSecondaryPane?: boolean
-}
-
-// CarbonCode Dark theme colors
-const editorThemeDark = {
-    base: 'vs-dark' as const,
-    inherit: true,
-    rules: [
-        { token: 'comment', foreground: '6F8099', fontStyle: 'italic' },
-        { token: 'keyword', foreground: '25B8FF' },
-        { token: 'string', foreground: '20D4B0' },
-        { token: 'number', foreground: 'F4B740' },
-        { token: 'type', foreground: '38BDF8' },
-        { token: 'function', foreground: '60A5FA' },
-        { token: 'variable', foreground: 'F4F7FB' },
-        { token: 'operator', foreground: 'A9B7CC' },
-        { token: 'delimiter', foreground: 'A9B7CC' },
-        { token: 'preprocessor', foreground: 'C084FC' },
-    ],
-    colors: {
-        'editor.background': '#080D17',
-        'editor.foreground': '#F4F7FB',
-        'editor.lineHighlightBackground': '#0F1929',
-        'editor.selectionBackground': '#203452',
-        'editor.inactiveSelectionBackground': '#17263B',
-        'editorCursor.foreground': '#25B8FF',
-        'editorWhitespace.foreground': '#17263B',
-        'editorIndentGuide.background': '#17263B',
-        'editorIndentGuide.activeBackground': '#203452',
-        'editor.selectionHighlightBackground': '#1688F526',
-        'editorLineNumber.foreground': '#6F8099',
-        'editorLineNumber.activeForeground': '#F4F7FB',
-        'editorGutter.background': '#080D17',
-        'editorBracketMatch.background': '#111D30',
-        'editorBracketMatch.border': '#1688F5',
-        'scrollbarSlider.background': '#20345266',
-        'scrollbarSlider.hoverBackground': '#1688F588',
-        'scrollbarSlider.activeBackground': '#1688F5CC',
-    }
-}
-
-// Light theme colors (Dev-C++ Classic / Embarcadero styling)
-const editorThemeLight = {
-    base: 'vs' as const,
-    inherit: true,
-    rules: [
-        // Comments: Blue, Italic (exact Dev-C++ match)
-        { token: 'comment', foreground: '0066CC', fontStyle: 'italic' },
-        { token: 'comment.line', foreground: '0066CC', fontStyle: 'italic' },
-        { token: 'comment.block', foreground: '0066CC', fontStyle: 'italic' },
-
-        // Keywords: Bold Black (signature Dev-C++ style)
-        { token: 'keyword', foreground: '000000', fontStyle: 'bold' },
-        { token: 'keyword.cpp', foreground: '000000', fontStyle: 'bold' },
-        { token: 'keyword.c', foreground: '000000', fontStyle: 'bold' },
-        { token: 'keyword.java', foreground: '000000', fontStyle: 'bold' },
-        { token: 'keyword.python', foreground: '000000', fontStyle: 'bold' },
-
-        // Preprocessor (#include, #define, headers): Forest Green
-        { token: 'preprocessor', foreground: '008000', fontStyle: 'bold' },
-        { token: 'keyword.directive', foreground: '008000', fontStyle: 'bold' },
-        { token: 'keyword.directive.include', foreground: '008000', fontStyle: 'bold' },
-        { token: 'string.include', foreground: '008000' },
-        { token: 'string.include.identifier', foreground: '008000' },
-        { token: 'header', foreground: '008000' },
-
-        // Strings & Characters: Dev-C++ Classic Blue
-        { token: 'string', foreground: '0000FF' },
-        { token: 'string.quote', foreground: '0000FF' },
-        { token: 'string.escape', foreground: '800080' },
-        { token: 'character', foreground: '0000FF' },
-
-        // Numbers: Purple / Magenta
-        { token: 'number', foreground: '800080' },
-        { token: 'number.hex', foreground: '800080' },
-        { token: 'number.float', foreground: '800080' },
-
-        // Types (int, double, char, void): Bold Black
-        { token: 'type', foreground: '000000', fontStyle: 'bold' },
-        { token: 'type.identifier', foreground: '000000', fontStyle: 'bold' },
-
-        // Functions & Identifiers: Standard Black
-        { token: 'function', foreground: '000000' },
-        { token: 'variable', foreground: '000000' },
-        { token: 'identifier', foreground: '000000' },
-
-        // Operators & Delimiters (<<, >>, +, -, ;, (), {}): Red
-        { token: 'operator', foreground: 'CC0000' },
-        { token: 'operator.cpp', foreground: 'CC0000' },
-        { token: 'delimiter', foreground: 'CC0000' },
-        { token: 'delimiter.curly', foreground: 'CC0000' },
-        { token: 'delimiter.parenthesis', foreground: 'CC0000' },
-        { token: 'delimiter.bracket', foreground: 'CC0000' },
-    ],
-    colors: {
-        'editor.background': '#FFFFFF',
-        'editor.foreground': '#000000',
-        'editor.lineHighlightBackground': '#E8F6FE',
-        'editor.lineHighlightBorder': '#D2EDFC',
-        'editor.selectionBackground': '#B4D7FF',
-        'editor.inactiveSelectionBackground': '#E8F1FC',
-        'editorCursor.foreground': '#000000',
-        'editorWhitespace.foreground': '#E0E0E0',
-        'editorIndentGuide.background': '#00000000',
-        'editorIndentGuide.activeBackground': '#00000000',
-        'editorLineNumber.foreground': '#000000',
-        'editorLineNumber.activeForeground': '#000000',
-        'editorGutter.background': '#F2F2F2',
-        'editorBracketMatch.background': '#FFE5E5',
-        'editorBracketMatch.border': '#CC0000',
-        'scrollbarSlider.background': '#64646433',
-        'scrollbarSlider.hoverBackground': '#64646466',
-        'scrollbarSlider.activeBackground': '#00000099',
-    }
+    editorTheme?: EditorThemeId
+    fontFamily?: EditorFontFamily
+    fontLigatures?: boolean
 }
 
 function toMonacoLanguage(lang?: SupportedLanguage): string {
@@ -317,7 +214,10 @@ function Editor({
     onToggleExplorer,
     onToggleSearch,
     onToggleSplit,
-    isSecondaryPane = false
+    isSecondaryPane = false,
+    editorTheme = 'carbon-dark',
+    fontFamily = 'JetBrains Mono',
+    fontLigatures = true
 }: EditorProps) {
     const editorRef = useRef<monacoEditor.editor.IStandaloneCodeEditor | null>(null)
     const monacoRef = useRef<Monaco | null>(null)
@@ -491,11 +391,9 @@ function Editor({
         editorRef.current = editor
         monacoRef.current = monaco
 
-        // Define custom themes
-        monaco.editor.defineTheme('cpp-ide-dark', editorThemeDark)
-        monaco.editor.defineTheme('cpp-ide-light', editorThemeLight)
-
-        monaco.editor.setTheme(theme === 'dark' ? 'cpp-ide-dark' : 'cpp-ide-light')
+        // Register all 5 curated Monaco color themes & apply active theme
+        registerMonacoThemes(monaco)
+        monaco.editor.setTheme(resolveMonacoTheme(editorTheme, theme))
 
         // Configure C++ language settings
         monaco.languages.setLanguageConfiguration('cpp', {
@@ -1720,9 +1618,9 @@ function Editor({
     // Update theme when it changes
     useEffect(() => {
         if (monacoRef.current) {
-            monacoRef.current.editor.setTheme(theme === 'dark' ? 'cpp-ide-dark' : 'cpp-ide-light')
+            monacoRef.current.editor.setTheme(resolveMonacoTheme(editorTheme, theme))
         }
-    }, [theme])
+    }, [theme, editorTheme])
 
     // Switch models when active tab changes with full undo/redo and cursor preservation
     useEffect(() => {
@@ -1872,8 +1770,8 @@ function Editor({
                 onMount={handleEditorMount}
                 options={{
                     fontSize: fontSize,
-                    fontFamily: "'Consolas', 'Cascadia Code', 'Fira Code', 'Courier New', monospace",
-                    fontLigatures: true,
+                    fontFamily: buildMonacoFontFamily(fontFamily),
+                    fontLigatures: fontLigatures,
                     lineNumbers: 'on',
                     renderLineHighlight: 'all',
                     cursorBlinking: 'smooth',

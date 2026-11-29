@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import type { EditorFontFamily, EditorThemeId } from '../utils/monacoThemes'
 
 export type CppStandard = 'c++11' | 'c++14' | 'c++17' | 'c++20' | 'c++23'
 export type CStandard = 'c99' | 'c11' | 'c17' | 'c23'
@@ -8,6 +9,8 @@ export type ConsoleMode = 'integrated' | 'external'
 
 export interface Settings {
     fontSize: number
+    fontFamily: EditorFontFamily
+    fontLigatures: boolean
     tabSize: number
     autoSave: boolean
     cStandard: CStandard
@@ -17,6 +20,7 @@ export interface Settings {
     javaHome: string
     pythonPath: string
     theme: 'dark' | 'light'
+    editorTheme: EditorThemeId
     minimap: boolean
     wordWrap: boolean
     formatOnSave: boolean
@@ -34,6 +38,8 @@ export interface Settings {
 
 const DEFAULT_SETTINGS: Settings = {
     fontSize: 14,
+    fontFamily: 'JetBrains Mono',
+    fontLigatures: true,
     tabSize: 4,
     autoSave: false,
     formatOnSave: true,
@@ -45,6 +51,7 @@ const DEFAULT_SETTINGS: Settings = {
     javaHome: '',
     pythonPath: '',
     theme: 'dark',
+    editorTheme: 'carbon-dark',
     minimap: true,
     wordWrap: false,
     outputFontSize: 13,

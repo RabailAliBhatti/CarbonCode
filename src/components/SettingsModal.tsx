@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { Settings, CppStandard, CStandard, OutputStyle, DosTheme, ConsoleMode } from '../hooks/useSettings'
+import { EDITOR_FONT_OPTIONS, EDITOR_THEME_PRESETS, EditorFontFamily, EditorThemeId } from '../utils/monacoThemes'
 
 interface UpdateInfo {
     status: string
@@ -21,7 +22,7 @@ interface SettingsModalProps {
 function SettingsModal({ isVisible, onClose, settings, onUpdateSetting }: SettingsModalProps) {
     const [updateInfo, setUpdateInfo] = useState<UpdateInfo>({
         status: 'up-to-date',
-        currentVersion: '4.2.2'
+        currentVersion: '4.4.0'
     })
     const [isChecking, setIsChecking] = useState(false)
 
@@ -96,14 +97,56 @@ function SettingsModal({ isVisible, onClose, settings, onUpdateSetting }: Settin
                             </div>
 
                             <div className="space-y-1">
-                                <label className="text-sm text-text-primary">Theme</label>
+                                <label className="text-sm text-text-primary">App Mode</label>
                                 <select
                                     value={settings.theme}
-                                    onChange={(e) => onUpdateSetting('theme', e.target.value as 'dark' | 'light')}
+                                    onChange={(e) => {
+                                        const mode = e.target.value as 'dark' | 'light'
+                                        onUpdateSetting('theme', mode)
+                                        if (mode === 'light') {
+                                            onUpdateSetting('editorTheme', 'clean-light')
+                                        } else if (settings.editorTheme === 'clean-light') {
+                                            onUpdateSetting('editorTheme', 'carbon-dark')
+                                        }
+                                    }}
                                     className="w-full bg-editor-sidebar border border-editor-border rounded px-3 py-1.5 text-sm text-text-bright focus:border-accent outline-none focus:ring-1 focus:ring-accent transition-all"
                                 >
                                     <option value="dark">Dark</option>
                                     <option value="light">Light</option>
+                                </select>
+                            </div>
+
+                            <div className="space-y-1">
+                                <label className="text-sm text-text-primary">Editor Color Theme</label>
+                                <select
+                                    value={settings.editorTheme || 'carbon-dark'}
+                                    onChange={(e) => {
+                                        const chosen = e.target.value as EditorThemeId
+                                        onUpdateSetting('editorTheme', chosen)
+                                        onUpdateSetting('theme', chosen === 'clean-light' ? 'light' : 'dark')
+                                    }}
+                                    className="w-full bg-editor-sidebar border border-editor-border rounded px-3 py-1.5 text-sm text-text-bright focus:border-accent outline-none focus:ring-1 focus:ring-accent transition-all"
+                                >
+                                    {EDITOR_THEME_PRESETS.map((preset) => (
+                                        <option key={preset.id} value={preset.id}>
+                                            {preset.label}
+                                        </option>
+                                    ))}
+                                </select>
+                            </div>
+
+                            <div className="space-y-1">
+                                <label className="text-sm text-text-primary">Editor Font Family</label>
+                                <select
+                                    value={settings.fontFamily || 'JetBrains Mono'}
+                                    onChange={(e) => onUpdateSetting('fontFamily', e.target.value as EditorFontFamily)}
+                                    className="w-full bg-editor-sidebar border border-editor-border rounded px-3 py-1.5 text-sm text-text-bright focus:border-accent outline-none focus:ring-1 focus:ring-accent transition-all"
+                                >
+                                    {EDITOR_FONT_OPTIONS.map((opt) => (
+                                        <option key={opt.id} value={opt.id}>
+                                            {opt.label}
+                                        </option>
+                                    ))}
                                 </select>
                             </div>
 
@@ -118,6 +161,16 @@ function SettingsModal({ isVisible, onClose, settings, onUpdateSetting }: Settin
                                     <option value={4}>4 spaces</option>
                                     <option value={8}>8 spaces</option>
                                 </select>
+                            </div>
+                        </div>
+
+                        <div className="flex items-center justify-between group cursor-pointer" onClick={() => onUpdateSetting('fontLigatures', !(settings.fontLigatures ?? true))}>
+                            <div className="flex flex-col">
+                                <label className="text-sm text-text-primary cursor-pointer">Font Ligatures</label>
+                                <span className="text-xs text-text-secondary">Render programming symbols cleanly (!= &rarr; &ne;, -&gt; &rarr; &rarr;)</span>
+                            </div>
+                            <div className={`w-10 h-5 rounded-full transition-colors relative ${(settings.fontLigatures ?? true) ? 'bg-accent' : 'bg-editor-border group-hover:bg-editor-border/80'}`}>
+                                <div className={`w-3 h-3 bg-white rounded-full absolute top-1 transition-all ${(settings.fontLigatures ?? true) ? 'left-6' : 'left-1'}`} />
                             </div>
                         </div>
 
