@@ -23,6 +23,8 @@ interface ToolbarProps {
     onExportImage?: () => void
     onExportPdf?: () => void
     onInspectWatermark?: () => void
+    onAnalyzeBugs?: () => void
+    isAnalyzing?: boolean
     consoleMode?: ConsoleMode
     onConsoleModeChange?: (mode: ConsoleMode) => void
 }
@@ -61,6 +63,8 @@ export const Toolbar: React.FC<ToolbarProps> = ({
     onExportImage,
     onExportPdf,
     onInspectWatermark,
+    onAnalyzeBugs,
+    isAnalyzing = false,
     consoleMode = 'integrated',
     onConsoleModeChange
 }) => {
@@ -525,6 +529,23 @@ export const Toolbar: React.FC<ToolbarProps> = ({
                             </button>
                         )}
                     </div>
+                )}
+
+                {/* Offline C/C++ Bug & Memory Leak Check (Cppcheck) */}
+                {onAnalyzeBugs && (language === 'cpp' || language === 'c') && (
+                    <button
+                        onClick={onAnalyzeBugs}
+                        disabled={isAnalyzing}
+                        className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-carbon-surface border border-carbon-border hover:border-amber-400/60 hover:text-amber-300 text-carbon-text-primary transition-all disabled:opacity-50"
+                        title="Check Bugs, Memory Leaks & Out-of-Bounds Errors offline (Cppcheck)"
+                    >
+                        {isAnalyzing ? (
+                            <div className="w-3.5 h-3.5 border-2 border-amber-400 border-t-transparent rounded-full animate-spin" />
+                        ) : (
+                            <span className="text-xs">🛡️</span>
+                        )}
+                        <span className="hidden xl:inline">{isAnalyzing ? 'Checking...' : 'Check Bugs'}</span>
+                    </button>
                 )}
 
                 <button

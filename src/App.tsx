@@ -145,6 +145,7 @@ function App() {
     const [pythonRuntimeInfo, setPythonRuntimeInfo] = useState<RuntimeInfo | null>(null)
     const [isDetecting, setIsDetecting] = useState<boolean>(true)
     const [isCompiling, setIsCompiling] = useState<boolean>(false)
+    const [isAnalyzing, setIsAnalyzing] = useState<boolean>(false)
     const [compilationResult, setCompilationResult] = useState<{
         success: boolean
         output: string
@@ -623,6 +624,76 @@ function App() {
         }
     }, [])
 
+    // Offline Cppcheck bug & memory leak analysis
+    const handleAnalyzeBugs = useCallback(async (
+        overrideTab?: typeof activeTab,
+        silentWhenClean = false,
+        overrideCode?: string
+    ) => {
+        const target = overrideTab || activeTab
+        if (!target || (target.language !== 'c' && target.language !== 'cpp')) return
+        if (!window.electronAPI?.runCppcheckAnalysis) return
+
+        const codeToCheck = overrideCode
+            ?? ((target.id === activeTabId ? editorRef.current?.getValue() : null) || target.content)
+
+        setIsAnalyzing(true)
+        try {
+            const standard = target.language === 'c' ? settings.cStandard : settings.cppStandard
+            const res = await window.electronAPI.runCppcheckAnalysis({
+                code: codeToCheck,
+                language: target.language,
+                filePath: target.filePath,
+                fileName: target.fileName,
+                standard
+            })
+
+            if (!res.success) {
+                if (!silentWhenClean) {
+                    setCompilationResult({
+                        success: false,
+                        output: '',
+                        error: res.error || 'Static analysis failed.'
+                    })
+                }
+                return
+            }
+
+            const diagErrors: CompileError[] = res.diagnostics.map((d) => ({
+                file: d.file,
+                line: d.line,
+                column: d.column,
+                severity: d.severity,
+                message: d.message,
+                code: d.ruleId,
+                raw: d.raw
+            }))
+
+            setParsedErrors(diagErrors)
+
+            if (diagErrors.length > 0) {
+                setCompilationResult({
+                    success: false,
+                    output: '',
+                    error: diagErrors.map((e) => `Line ${e.line} [${e.code}]: ${e.message}`).join('\n')
+                })
+            } else if (!silentWhenClean) {
+                setCompilationResult({
+                    success: true,
+                    output: `✅ Cppcheck Static Analysis: 0 bugs, memory leaks, or out-of-bounds errors found (${res.elapsedMs} ms).\n`,
+                    error: ''
+                })
+            }
+
+            window.electronAPI?.trackEvent?.('cppcheck_run', {
+                language: target.language,
+                issueCount: diagErrors.length
+            })
+        } finally {
+            setIsAnalyzing(false)
+        }
+    }, [activeTab, activeTabId, settings.cStandard, settings.cppStandard])
+
     // Save file handler
     const handleSave = useCallback(async (tabId?: string, isAutoSave = false) => {
         const target = tabId ? tabs.find(t => t.id === tabId) : activeTab
@@ -666,7 +737,11 @@ function App() {
                 window.electronAPI?.trackEvent?.('file_saved', { language: target.language })
             }
         }
-    }, [activeTab, activeTabId, tabs, markTabSaved, settings.formatOnSave, settings.tabSize, updateTabContent, isCompiling, isRunning])
+
+        if (settings.analyzeOnSave && !isAutoSave && (target.language === 'c' || target.language === 'cpp')) {
+            void handleAnalyzeBugs(target, true, contentToSave)
+        }
+    }, [activeTab, activeTabId, tabs, markTabSaved, settings.formatOnSave, settings.analyzeOnSave, settings.tabSize, updateTabContent, isCompiling, isRunning, handleAnalyzeBugs])
 
     // Auto-save with debounce (only saves tabs that already exist on disk, pauses during compilation/execution)
     useEffect(() => {
@@ -1246,6 +1321,8 @@ function App() {
                 onExportImage={() => setShowCodeImageModal(true)}
                 onExportPdf={() => setShowLabReportModal(true)}
                 onInspectWatermark={() => setShowWatermarkVerifierModal(true)}
+                onAnalyzeBugs={() => { void handleAnalyzeBugs() }}
+                isAnalyzing={isAnalyzing}
                 consoleMode={settings.consoleMode || 'integrated'}
                 onConsoleModeChange={(mode) => handleUpdateSetting('consoleMode', mode)}
             />

@@ -632,6 +632,136 @@ const ERROR_RULES: ErrorPatternRule[] = [
                 good: 'if len(items) > 2:\n    print(items[2])'
             }
         })
+    },
+
+    // -------------------------------------------------------------------------
+    // Cppcheck: Memory / Resource Leak
+    // -------------------------------------------------------------------------
+    {
+        category: 'Pointers & Memory',
+        languages: ['cpp', 'c'],
+        match: (_msg, _raw, err) =>
+            err.code === 'memleak' || err.code === 'resourceLeak' || err.code === 'memleakOnRealloc',
+        translate: (msg) => ({
+            category: 'Pointers & Memory',
+            title: 'Memory Leak Detected (Allocated Memory Never Freed)',
+            humanExplanation: `${msg} Memory allocated on the heap using 'new' or 'malloc' is never released before the pointer goes out of scope or the program ends.`,
+            cause: "You allocated dynamic memory or opened a file/resource without calling 'delete', 'delete[]', 'free()', or 'fclose()' along all execution paths.",
+            fixTip: "Pair every 'new' with 'delete' (or 'new[]' with 'delete[]'), or in modern C++, prefer 'std::unique_ptr' or 'std::vector' which manage memory automatically.",
+            codeSnippet: {
+                bad: 'int* arr = new int[10];\n// function returns without delete[] arr -> Memory Leak!',
+                good: 'int* arr = new int[10];\n// ... use arr ...\ndelete[] arr;\narr = nullptr;'
+            }
+        })
+    },
+
+    // -------------------------------------------------------------------------
+    // Cppcheck: Array Index Out of Bounds
+    // -------------------------------------------------------------------------
+    {
+        category: 'Pointers & Memory',
+        languages: ['cpp', 'c'],
+        match: (msg, _raw, err) =>
+            err.code === 'arrayIndexOutOfBounds' || err.code === 'arrayIndexOutOfBoundsCond' || msg.includes('out of bounds'),
+        translate: (msg) => ({
+            category: 'Pointers & Memory',
+            title: 'Array Index Out of Bounds (Buffer Overflow)',
+            humanExplanation: `${msg} Accessing memory past the valid indices (0 to size - 1) corrupts nearby variables or triggers a Segmentation Fault crash.`,
+            cause: "Your array index is >= the array size or negative (a common off-by-one mistake in loops like 'i <= size' instead of 'i < size').",
+            fixTip: "Ensure indices stay strictly between 0 and size - 1, or switch to 'std::vector' with '.at(i)' for safe bounds checking.",
+            codeSnippet: {
+                bad: 'int a[5];\na[5] = 10; // Invalid! Valid indices are 0..4',
+                good: 'int a[5];\na[4] = 10; // Last valid element'
+            }
+        })
+    },
+
+    // -------------------------------------------------------------------------
+    // Cppcheck: Uninitialized Variable
+    // -------------------------------------------------------------------------
+    {
+        category: 'General',
+        languages: ['cpp', 'c'],
+        match: (_msg, _raw, err) =>
+            err.code === 'uninitvar' || err.code === 'legacyUninitvar',
+        translate: (msg) => ({
+            category: 'General',
+            title: 'Variable Used Before Being Initialized',
+            humanExplanation: `${msg} In C and C++, local variables are NOT automatically zeroed out—reading an uninitialized variable reads random garbage leftover in RAM.`,
+            cause: "You declared a variable (e.g., 'int sum;') and used its value before assigning an initial value.",
+            fixTip: "Always initialize local variables when you declare them (e.g., 'int sum = 0;').",
+            codeSnippet: {
+                bad: 'int x;\nint y = x + 1; // x holds random garbage!',
+                good: 'int x = 0;\nint y = x + 1;'
+            }
+        })
+    },
+
+    // -------------------------------------------------------------------------
+    // Cppcheck: Null Pointer Dereference
+    // -------------------------------------------------------------------------
+    {
+        category: 'Pointers & Memory',
+        languages: ['cpp', 'c'],
+        match: (_msg, _raw, err) =>
+            err.code === 'nullPointer' || err.code === 'nullPointerDereference' || err.code === 'nullPointerRedundantCheck',
+        translate: (msg) => ({
+            category: 'Pointers & Memory',
+            title: 'Possible Null Pointer Dereference',
+            humanExplanation: `${msg} Dereferencing a pointer that may be 'nullptr' or 'NULL' will immediately crash the program with a Segmentation Fault.`,
+            cause: "A pointer variable was accessed with '*' or '->' on a code path where it can still be null.",
+            fixTip: "Guard pointer access with 'if (ptr != nullptr) { ... }' before reading or writing through it.",
+            codeSnippet: {
+                bad: 'int* ptr = nullptr;\n*ptr = 42; // Crash!',
+                good: 'if (ptr != nullptr) {\n    *ptr = 42;\n}'
+            }
+        })
+    },
+
+    // -------------------------------------------------------------------------
+    // Cppcheck: Use-After-Free / Double Free
+    // -------------------------------------------------------------------------
+    {
+        category: 'Pointers & Memory',
+        languages: ['cpp', 'c'],
+        match: (_msg, _raw, err) =>
+            err.code === 'deallocuse' || err.code === 'doubleFree',
+        translate: (msg) => ({
+            category: 'Pointers & Memory',
+            title: 'Dangling Pointer (Use-After-Free or Double Free)',
+            humanExplanation: `${msg} You used or freed memory after it had already been deleted. This causes undefined behavior and hard-to-trace crashes.`,
+            cause: "Calling 'delete'/'free' twice on the same pointer, or reading the pointer afterward.",
+            fixTip: "Set pointers to 'nullptr' immediately after calling 'delete' or 'free()'.",
+            codeSnippet: {
+                good: 'delete ptr;\nptr = nullptr;'
+            }
+        })
+    },
+
+    // -------------------------------------------------------------------------
+    // Cppcheck: Division by Zero / Constant Condition (if (x = 5))
+    // -------------------------------------------------------------------------
+    {
+        category: 'General',
+        languages: ['cpp', 'c'],
+        match: (_msg, _raw, err) =>
+            err.code === 'zerodiv' || err.code === 'knownConditionTrueFalse',
+        translate: (msg, _raw, err) => ({
+            category: 'General',
+            title: err.code === 'zerodiv' ? 'Division by Zero Detected' : 'Condition Always Evaluates True or False',
+            humanExplanation: err.code === 'zerodiv'
+                ? `${msg} Dividing an integer by zero causes a runtime crash or arithmetic exception.`
+                : `${msg} This often happens when '=' (assignment) is written instead of '==' (comparison) inside an if/while condition, e.g. 'if (x = 5)'.`,
+            cause: err.code === 'zerodiv'
+                ? 'The denominator evaluates to 0.'
+                : 'A condition has a constant result or uses single = assignment inside if().',
+            fixTip: err.code === 'zerodiv'
+                ? "Check that your divisor is non-zero ('if (denom != 0)') before dividing."
+                : "Verify whether you meant '==' for comparison instead of '='.",
+            codeSnippet: {
+                good: err.code === 'zerodiv' ? 'if (b != 0) result = a / b;' : 'if (x == 5) { /* comparison */ }'
+            }
+        })
     }
 ]
 

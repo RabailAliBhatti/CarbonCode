@@ -5,6 +5,7 @@ import { randomUUID } from 'crypto'
 import os from 'os'
 import { detectCompiler, detectJavaRuntime, detectPython, compileCode, compileCCode, compileJavaCode, startInteractiveProcess, startJavaProcess, startPythonProcess, startExternalConsoleProcess, writeToProcess, killProcess, setCustomCompilerPath, setCustomJavaPath, setCustomPythonPath, getCompilerInfo, getPythonInfo, runTestCasesBatch, TestCaseRunRequest, RuntimeInfo, RunRequest } from './compiler'
 import { getDebugger, DebugState } from './debugger'
+import { runCppcheckAnalysis, AnalyzeRequest } from './analyzer'
 import * as analytics from './analytics'
 import { initUpdater } from './updater'
 
@@ -1035,6 +1036,11 @@ ipcMain.handle('process:start', async (_, requestOrCode: RunRequest | string, le
 // Run automated test cases batch
 ipcMain.handle('tests:run-batch', async (_, request: TestCaseRunRequest) => {
     return runTestCasesBatch(request)
+})
+
+// Run offline C/C++ Cppcheck static bug & memory leak analyzer
+ipcMain.handle('analyzer:run-cppcheck', async (_, request: AnalyzeRequest) => {
+    return runCppcheckAnalysis(request)
 })
 
 // Write to process stdin

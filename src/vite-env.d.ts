@@ -74,6 +74,27 @@ declare global {
                     executionTimeMs: number
                 }>
             }>
+            runCppcheckAnalysis?: (request: {
+                code: string
+                language: 'c' | 'cpp'
+                filePath?: string | null
+                fileName?: string
+                standard?: string
+            }) => Promise<{
+                success: boolean
+                diagnostics: Array<{
+                    file: string | null
+                    line: number
+                    column?: number
+                    severity: 'error' | 'warning'
+                    ruleId: string
+                    message: string
+                    raw: string
+                }>
+                toolFound: boolean
+                elapsedMs: number
+                error?: string
+            }>
             getDefaultProjectsDir?: () => Promise<string>
             getRecentFolders: () => Promise<string[]>
             addRecentFolder: (folderPath: string) => Promise<string[]>

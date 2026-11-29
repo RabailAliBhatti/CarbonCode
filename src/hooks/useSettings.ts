@@ -20,6 +20,7 @@ export interface Settings {
     minimap: boolean
     wordWrap: boolean
     formatOnSave: boolean
+    analyzeOnSave: boolean
     outputFontSize: number
     outputPosition: 'bottom' | 'right'
     outputStyle?: OutputStyle
@@ -36,6 +37,7 @@ const DEFAULT_SETTINGS: Settings = {
     tabSize: 4,
     autoSave: false,
     formatOnSave: true,
+    analyzeOnSave: false,
     cStandard: 'c17',
     cppStandard: 'c++17',
     compilerPath: '',

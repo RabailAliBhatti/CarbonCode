@@ -155,6 +155,16 @@ function SettingsModal({ isVisible, onClose, settings, onUpdateSetting }: Settin
                             </div>
                         </div>
 
+                        <div className="flex items-center justify-between group cursor-pointer" onClick={() => onUpdateSetting('analyzeOnSave', !settings.analyzeOnSave)}>
+                            <div className="flex flex-col">
+                                <label className="text-sm text-text-primary cursor-pointer">Analyze Bugs &amp; Leaks on Save (C/C++)</label>
+                                <span className="text-xs text-text-secondary">Run offline Cppcheck analyzer automatically when saving C/C++ files</span>
+                            </div>
+                            <div className={`w-10 h-5 rounded-full transition-colors relative ${settings.analyzeOnSave ? 'bg-accent' : 'bg-editor-border group-hover:bg-editor-border/80'}`}>
+                                <div className={`w-3 h-3 bg-white rounded-full absolute top-1 transition-all ${settings.analyzeOnSave ? 'left-6' : 'left-1'}`} />
+                            </div>
+                        </div>
+
                     </section>
 
                     <div className="h-px bg-editor-border" />
