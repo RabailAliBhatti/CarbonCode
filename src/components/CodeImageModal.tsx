@@ -182,6 +182,7 @@ export const CodeImageModal: React.FC<CodeImageModalProps> = ({
     language
 }) => {
     const canvasRef = useRef<HTMLCanvasElement | null>(null)
+    const previewContainerRef = useRef<HTMLDivElement | null>(null)
     const [theme, setTheme] = useState<GradientTheme>(GRADIENT_THEMES[0])
     const [padding, setPadding] = useState<number>(32)
     const [showLineNumbers, setShowLineNumbers] = useState<boolean>(true)
@@ -189,6 +190,30 @@ export const CodeImageModal: React.FC<CodeImageModalProps> = ({
     const [showWatermark, setShowWatermark] = useState<boolean>(true)
     const [fontSize, setFontSize] = useState<number>(14)
     const [copied, setCopied] = useState<boolean>(false)
+
+    // Line range slicing
+    const allLines = initialCode.split('\n')
+    const [startLine, setStartLine] = useState<number>(1)
+    const [endLine, setEndLine] = useState<number>(allLines.length)
+
+    // Reset line range and ensure scroll position starts at top when modal opens or code changes
+    useEffect(() => {
+        if (isOpen) {
+            const count = initialCode.split('\n').length
+            setStartLine(1)
+            setEndLine(count)
+            if (previewContainerRef.current) {
+                previewContainerRef.current.scrollTop = 0
+                previewContainerRef.current.scrollLeft = 0
+            }
+        }
+    }, [isOpen, initialCode])
+
+    // Sliced lines to render
+    const lines = allLines.slice(
+        Math.max(0, startLine - 1),
+        Math.min(allLines.length, Math.max(startLine, endLine))
+    )
 
     // Render Canvas
     useEffect(() => {
@@ -199,7 +224,6 @@ export const CodeImageModal: React.FC<CodeImageModalProps> = ({
         if (!ctx) return
 
         const scale = 2 // 2x Retina resolution
-        const lines = initialCode.split('\n')
         const lineHeight = fontSize * 1.55
         const titleBarHeight = windowStyle !== 'none' ? 44 : 20
 
@@ -208,7 +232,8 @@ export const CodeImageModal: React.FC<CodeImageModalProps> = ({
 
         // Measure widest line
         let maxLineWidth = 0
-        const gutterWidth = showLineNumbers ? String(lines.length).length * (fontSize * 0.65) + 36 : 16
+        const maxDisplayLine = startLine + lines.length - 1
+        const gutterWidth = showLineNumbers ? String(maxDisplayLine).length * (fontSize * 0.65) + 36 : 16
 
         for (const line of lines) {
             const metrics = ctx.measureText(line)
@@ -329,12 +354,12 @@ export const CodeImageModal: React.FC<CodeImageModalProps> = ({
         let textY = cardY + titleBarHeight + (fontSize * 0.9)
 
         lines.forEach((line, index) => {
-            // Line number
+            // Line number (1-based actual line number)
             if (showLineNumbers) {
                 ctx.font = `${fontSize}px 'Consolas', 'Courier New', monospace`
                 ctx.fillStyle = '#4b5563'
                 ctx.textAlign = 'right'
-                ctx.fillText(String(index + 1), cardX + gutterWidth - 16, textY)
+                ctx.fillText(String(startLine + index), cardX + gutterWidth - 16, textY)
             }
 
             // Syntax tokens
@@ -361,7 +386,7 @@ export const CodeImageModal: React.FC<CodeImageModalProps> = ({
             ctx.textAlign = 'right'
             ctx.fillText('⚡ CarbonCode', canvasWidth - padding - 8, canvasHeight - (padding / 2) + 2)
         }
-    }, [isOpen, initialCode, fileName, language, theme, padding, showLineNumbers, windowStyle, showWatermark, fontSize])
+    }, [isOpen, initialCode, fileName, language, theme, padding, showLineNumbers, windowStyle, showWatermark, fontSize, startLine, endLine])
 
     if (!isOpen) return null
 
@@ -431,9 +456,20 @@ export const CodeImageModal: React.FC<CodeImageModalProps> = ({
                 {/* Body: Canvas Preview + Controls */}
                 <div className="flex-1 flex flex-col md:flex-row min-h-0 overflow-hidden">
                     {/* Live Preview Area */}
-                    <div className="flex-1 p-6 overflow-auto flex items-center justify-center bg-carbon-bg/60 min-h-[340px]">
-                        <div className="shadow-2xl rounded-lg overflow-hidden border border-white/10 max-w-full">
-                            <canvas ref={canvasRef} className="block max-w-full h-auto cursor-pointer" onClick={handleCopy} title="Click to Copy" />
+                    <div
+                        ref={previewContainerRef}
+                        className="flex-1 p-6 overflow-auto bg-carbon-bg/60 min-h-[340px] focus:outline-none"
+                        tabIndex={0}
+                    >
+                        <div className="min-h-full min-w-fit w-full flex flex-col items-center justify-start py-2">
+                            <div className="m-auto shadow-2xl rounded-lg overflow-hidden border border-white/10 shrink-0">
+                                <canvas
+                                    ref={canvasRef}
+                                    className="block cursor-pointer"
+                                    onClick={handleCopy}
+                                    title="Click to copy image to clipboard"
+                                />
+                            </div>
                         </div>
                     </div>
 
@@ -502,6 +538,80 @@ export const CodeImageModal: React.FC<CodeImageModalProps> = ({
                                     Clean
                                 </button>
                             </div>
+                        </div>
+
+                        {/* Line Range Selector */}
+                        <div className="p-2.5 rounded-lg bg-carbon-surface border border-carbon-border">
+                            <div className="flex justify-between items-center text-carbon-text-secondary mb-2">
+                                <span className="font-semibold uppercase tracking-wider text-[11px]">Line Range</span>
+                                <span className="font-mono text-[11px] text-carbon-accent">
+                                    Lines {startLine} – {endLine} ({lines.length})
+                                </span>
+                            </div>
+                            <div className="grid grid-cols-2 gap-2">
+                                <div>
+                                    <span className="text-[10px] text-carbon-text-muted block mb-0.5">Start Line</span>
+                                    <input
+                                        type="number"
+                                        min={1}
+                                        max={endLine}
+                                        value={startLine}
+                                        onChange={(e) => {
+                                            const val = Math.max(1, Math.min(Number(e.target.value) || 1, endLine))
+                                            setStartLine(val)
+                                        }}
+                                        className="w-full bg-carbon-elevated border border-carbon-border rounded px-2 py-1 text-xs text-carbon-text-primary focus:border-carbon-accent outline-none font-mono"
+                                    />
+                                </div>
+                                <div>
+                                    <span className="text-[10px] text-carbon-text-muted block mb-0.5">End Line</span>
+                                    <input
+                                        type="number"
+                                        min={startLine}
+                                        max={allLines.length}
+                                        value={endLine}
+                                        onChange={(e) => {
+                                            const val = Math.min(allLines.length, Math.max(Number(e.target.value) || startLine, startLine))
+                                            setEndLine(val)
+                                        }}
+                                        className="w-full bg-carbon-elevated border border-carbon-border rounded px-2 py-1 text-xs text-carbon-text-primary focus:border-carbon-accent outline-none font-mono"
+                                    />
+                                </div>
+                            </div>
+                            {allLines.length > 30 && (
+                                <div className="flex gap-1.5 mt-2">
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setStartLine(1)
+                                            setEndLine(allLines.length)
+                                        }}
+                                        className="text-[10px] px-2 py-0.5 rounded bg-carbon-secondary text-carbon-text-secondary hover:text-white"
+                                    >
+                                        All ({allLines.length})
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setStartLine(1)
+                                            setEndLine(Math.min(30, allLines.length))
+                                        }}
+                                        className="text-[10px] px-2 py-0.5 rounded bg-carbon-secondary text-carbon-text-secondary hover:text-white"
+                                    >
+                                        First 30
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setStartLine(1)
+                                            setEndLine(Math.min(50, allLines.length))
+                                        }}
+                                        className="text-[10px] px-2 py-0.5 rounded bg-carbon-secondary text-carbon-text-secondary hover:text-white"
+                                    >
+                                        First 50
+                                    </button>
+                                </div>
+                            )}
                         </div>
 
                         {/* Padding & Font Size */}
