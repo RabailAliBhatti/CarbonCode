@@ -88,8 +88,18 @@ contextBridge.exposeInMainWorld('electronAPI', {
     showMessage: (options: Electron.MessageBoxOptions) =>
         ipcRenderer.invoke('dialog:show-message', options),
 
-    // System info
+    // System info & export
     getAuthorName: () => ipcRenderer.invoke('get-author-name'),
+    getDeviceStamp: (filePath?: string | null) => ipcRenderer.invoke('system:get-device-stamp', filePath),
+    exportLabReportPdf: (payload: {
+        htmlContent: string
+        suggestedFileName: string
+        documentTitle: string
+        author: string
+        traceToken: string
+    }) => ipcRenderer.invoke('export:pdf-lab-report', payload),
+    saveWatermarkedPng: (payload: { bytes: Uint8Array; suggestedFileName: string }) =>
+        ipcRenderer.invoke('export:save-png', payload),
 
     // Menu event listeners
     onNewFile: (cb: () => void) => onIpc('menu:new-file', cb),

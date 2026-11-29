@@ -524,6 +524,172 @@ ipcMain.handle('get-author-name', () => {
     return os.userInfo().username
 })
 
+// Get device stamp & file saved timestamp for export authorship watermark
+ipcMain.handle('system:get-device-stamp', (_, targetFilePath?: string | null) => {
+    let fileSavedAt: string | null = null
+    if (targetFilePath) {
+        try {
+            if (existsSync(targetFilePath)) {
+                fileSavedAt = statSync(targetFilePath).mtime.toISOString()
+            }
+        } catch {
+            fileSavedAt = null
+        }
+    }
+    return {
+        username: os.userInfo().username,
+        hostname: os.hostname(),
+        fileSavedAt
+    }
+})
+
+function escapePdfLiteral(str: string): string {
+    return str
+        .replace(/\\/g, '\\\\')
+        .replace(/\(/g, '\\(')
+        .replace(/\)/g, '\\)')
+        .replace(/[\r\n]/g, ' ')
+}
+
+function appendPdfWatermarkMetadata(
+    pdfBuf: Buffer,
+    meta: { title: string; author: string; keywords: string }
+): Buffer {
+    const latin = pdfBuf.toString('latin1')
+    const startxrefIdx = latin.lastIndexOf('startxref')
+    const trailerIdx = latin.lastIndexOf('trailer')
+
+    if (startxrefIdx !== -1 && trailerIdx !== -1 && trailerIdx < startxrefIdx) {
+        const trailerSection = latin.slice(trailerIdx, startxrefIdx)
+        const sizeMatch = trailerSection.match(/\/Size\s+(\d+)/)
+        const rootMatch = trailerSection.match(/\/Root\s+(\d+\s+\d+\s+R)/)
+        const prevMatch = latin.slice(startxrefIdx).match(/startxref\s+(\d+)/)
+
+        if (sizeMatch && rootMatch && prevMatch) {
+            const newObjNum = parseInt(sizeMatch[1], 10)
+            const rootRef = rootMatch[1]
+            const prevXref = prevMatch[1]
+
+            const prefix = pdfBuf[pdfBuf.length - 1] === 0x0a ? '' : '\n'
+            const newObjOffset = pdfBuf.length + prefix.length
+
+            const infoObj =
+                `${newObjNum} 0 obj\n` +
+                `<< /Title (${escapePdfLiteral(meta.title)}) ` +
+                `/Author (${escapePdfLiteral(meta.author)}) ` +
+                `/Subject (CarbonCode Verified Lab Report) ` +
+                `/Creator (CarbonCode IDE) ` +
+                `/Keywords (${meta.keywords}) >>\n` +
+                `endobj\n`
+
+            const xrefOffset = newObjOffset + infoObj.length
+            const paddedOffset = String(newObjOffset).padStart(10, '0')
+            const xrefSection =
+                `xref\n` +
+                `${newObjNum} 1\n` +
+                `${paddedOffset} 00000 n \n` +
+                `trailer\n` +
+                `<< /Size ${newObjNum + 1} /Root ${rootRef} /Info ${newObjNum} 0 R /Prev ${prevXref} >>\n` +
+                `startxref\n` +
+                `${xrefOffset}\n` +
+                `%%EOF\n`
+
+            return Buffer.concat([pdfBuf, Buffer.from(prefix + infoObj + xrefSection, 'latin1')])
+        }
+    }
+
+    return Buffer.concat([pdfBuf, Buffer.from(`\n% ${meta.keywords}\n`, 'latin1')])
+}
+
+// Export Lab Report PDF via hidden BrowserWindow + embedded authorship metadata
+ipcMain.handle('export:pdf-lab-report', async (_, payload: {
+    htmlContent: string
+    suggestedFileName: string
+    documentTitle: string
+    author: string
+    traceToken: string
+}) => {
+    const { canceled, filePath: outPath } = await dialog.showSaveDialog({
+        title: 'Export Lab Submission PDF',
+        defaultPath: payload.suggestedFileName || 'Lab-Report.pdf',
+        filters: [{ name: 'PDF Documents', extensions: ['pdf'] }]
+    })
+
+    if (canceled || !outPath) {
+        return { success: false, canceled: true }
+    }
+
+    const tempHtmlPath = join(os.tmpdir(), `carboncode-pdf-${randomUUID()}.html`)
+    let printWin: BrowserWindow | null = null
+
+    try {
+        writeFileSync(tempHtmlPath, payload.htmlContent, 'utf-8')
+        printWin = new BrowserWindow({
+            show: false,
+            width: 820,
+            height: 1100,
+            webPreferences: {
+                nodeIntegration: false,
+                contextIsolation: true,
+                sandbox: true
+            }
+        })
+
+        await printWin.loadFile(tempHtmlPath)
+        const rawPdf = await printWin.webContents.printToPDF({
+            printBackground: true,
+            pageSize: 'A4',
+            margins: {
+                top: 0.45,
+                bottom: 0.45,
+                left: 0.45,
+                right: 0.45
+            }
+        })
+
+        const watermarkedPdf = appendPdfWatermarkMetadata(rawPdf, {
+            title: payload.documentTitle || 'CarbonCode Lab Report',
+            author: payload.author || os.userInfo().username,
+            keywords: payload.traceToken
+        })
+
+        writeFileSync(outPath, watermarkedPdf)
+        return { success: true, filePath: outPath }
+    } catch (err: any) {
+        return { success: false, error: err?.message || 'Failed to generate PDF' }
+    } finally {
+        if (printWin && !printWin.isDestroyed()) {
+            printWin.destroy()
+        }
+        try {
+            if (existsSync(tempHtmlPath)) {
+                const { unlinkSync } = await import('fs')
+                unlinkSync(tempHtmlPath)
+            }
+        } catch { }
+    }
+})
+
+// Save Watermarked PNG Image using native Save dialog
+ipcMain.handle('export:save-png', async (_, payload: { bytes: Uint8Array; suggestedFileName: string }) => {
+    const { canceled, filePath: outPath } = await dialog.showSaveDialog({
+        title: 'Save Watermarked Code Image',
+        defaultPath: payload.suggestedFileName || 'snippet-carboncode.png',
+        filters: [{ name: 'PNG Image', extensions: ['png'] }]
+    })
+
+    if (canceled || !outPath) {
+        return { success: false, canceled: true }
+    }
+
+    try {
+        writeFileSync(outPath, Buffer.from(payload.bytes))
+        return { success: true, filePath: outPath }
+    } catch (err: any) {
+        return { success: false, error: err?.message || 'Failed to save PNG' }
+    }
+})
+
 // Interactive Process Handlers
 
 // Start interactive process

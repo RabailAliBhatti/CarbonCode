@@ -21,6 +21,8 @@ interface ToolbarProps {
     onOpenSettings?: () => void
     onOpenHelp?: () => void
     onExportImage?: () => void
+    onExportPdf?: () => void
+    onInspectWatermark?: () => void
     consoleMode?: ConsoleMode
     onConsoleModeChange?: (mode: ConsoleMode) => void
 }
@@ -57,6 +59,8 @@ export const Toolbar: React.FC<ToolbarProps> = ({
     onOpenSettings,
     onOpenHelp,
     onExportImage,
+    onExportPdf,
+    onInspectWatermark,
     consoleMode = 'integrated',
     onConsoleModeChange
 }) => {
@@ -179,6 +183,30 @@ export const Toolbar: React.FC<ToolbarProps> = ({
                                     <span className="text-carbon-accent/70 font-mono text-[10px]">Ctrl+Alt+S</span>
                                 </button>
                             )}
+                            {onExportPdf && (
+                                <button
+                                    onClick={() => { setMenuOpen(false); onExportPdf(); }}
+                                    className="w-full text-left px-3 py-2 hover:bg-carbon-elevated flex items-center justify-between text-blue-400 font-medium"
+                                >
+                                    <div className="flex items-center gap-2">
+                                        <span className="text-xs">📄</span>
+                                        <span>Export Lab Report PDF</span>
+                                    </div>
+                                    <span className="text-blue-400/70 font-mono text-[10px]">A4</span>
+                                </button>
+                            )}
+                            {onInspectWatermark && (
+                                <button
+                                    onClick={() => { setMenuOpen(false); onInspectWatermark(); }}
+                                    className="w-full text-left px-3 py-2 hover:bg-carbon-elevated flex items-center justify-between text-emerald-400 font-medium"
+                                >
+                                    <div className="flex items-center gap-2">
+                                        <span className="text-xs">🔍</span>
+                                        <span>Inspect Export Watermark</span>
+                                    </div>
+                                    <span className="text-emerald-400/70 font-mono text-[10px]">Verify</span>
+                                </button>
+                            )}
                             <div className="my-1 border-t border-carbon-border" />
                             {onOpenHelp && (
                                 <button
@@ -262,6 +290,18 @@ export const Toolbar: React.FC<ToolbarProps> = ({
                         >
                             <span className="text-xs">📸</span>
                             <span className="font-medium hidden sm:inline">Share</span>
+                        </button>
+                    )}
+
+                    {/* Export Lab Report PDF */}
+                    {onExportPdf && (
+                        <button
+                            onClick={onExportPdf}
+                            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-carbon-surface border border-carbon-border text-xs text-carbon-text-primary hover:text-white hover:border-blue-400/60 hover:bg-carbon-elevated transition-all"
+                            title="Export Academic Lab Submission PDF"
+                        >
+                            <span className="text-xs">📄</span>
+                            <span className="font-medium hidden md:inline">Lab PDF</span>
                         </button>
                     )}
                 </div>

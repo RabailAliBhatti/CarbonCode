@@ -86,6 +86,22 @@ declare global {
             onDebugStderr: (callback: (data: string) => void) => () => void
             showMessage: (options: Electron.MessageBoxOptions) => Promise<Electron.MessageBoxReturnValue>
             getAuthorName: () => Promise<string>
+            getDeviceStamp?: (filePath?: string | null) => Promise<{
+                username: string
+                hostname: string
+                fileSavedAt: string | null
+            }>
+            exportLabReportPdf?: (payload: {
+                htmlContent: string
+                suggestedFileName: string
+                documentTitle: string
+                author: string
+                traceToken: string
+            }) => Promise<{ success: boolean; canceled?: boolean; filePath?: string; error?: string }>
+            saveWatermarkedPng?: (payload: {
+                bytes: Uint8Array
+                suggestedFileName: string
+            }) => Promise<{ success: boolean; canceled?: boolean; filePath?: string; error?: string }>
             onNewFile: (callback: () => void) => () => void
             onOpenFile: (callback: () => void) => () => void
             onCloseFolder: (callback: () => void) => () => void

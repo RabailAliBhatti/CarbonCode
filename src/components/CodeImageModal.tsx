@@ -1,10 +1,19 @@
 import React, { useState, useEffect, useRef } from 'react'
+import {
+    encodeTraceToken,
+    encodeWatermarkIntoRgba,
+    ExportWatermarkPayload,
+    injectPngTextChunk,
+    PNG_WATERMARK_KEY,
+    sha256Hex
+} from '../utils/exportWatermark'
 
 export interface CodeImageModalProps {
     isOpen: boolean
     onClose: () => void
     initialCode: string
     fileName: string
+    filePath?: string | null
     language: string
 }
 
@@ -179,6 +188,7 @@ export const CodeImageModal: React.FC<CodeImageModalProps> = ({
     onClose,
     initialCode,
     fileName,
+    filePath,
     language
 }) => {
     const canvasRef = useRef<HTMLCanvasElement | null>(null)
@@ -390,35 +400,94 @@ export const CodeImageModal: React.FC<CodeImageModalProps> = ({
 
     if (!isOpen) return null
 
+    const createWatermarkedPng = async (canvas: HTMLCanvasElement): Promise<{ blob: Blob; bytes: Uint8Array } | null> => {
+        const offscreen = document.createElement('canvas')
+        offscreen.width = canvas.width
+        offscreen.height = canvas.height
+        const offCtx = offscreen.getContext('2d')
+        if (!offCtx) return null
+        offCtx.drawImage(canvas, 0, 0)
+
+        const stamp = await window.electronAPI?.getDeviceStamp?.(filePath).catch(() => null)
+        const fallbackUser = stamp?.username || (await window.electronAPI?.getAuthorName?.().catch(() => '')) || 'local-user'
+        const exportedCode = lines.join('\n')
+        const codeSha256 = await sha256Hex(exportedCode)
+
+        const payload: ExportWatermarkPayload = {
+            v: 1,
+            deviceUser: fallbackUser,
+            deviceHost: stamp?.hostname || 'unknown-host',
+            fileName: fileName || 'Untitled',
+            savedAt: stamp?.fileSavedAt || null,
+            exportedAt: new Date().toISOString(),
+            exportType: 'png',
+            codeSha256
+        }
+
+        // Embed LSB pixel steganography into opaque RGB channels
+        const imgData = offCtx.getImageData(0, 0, offscreen.width, offscreen.height)
+        encodeWatermarkIntoRgba(imgData.data, payload)
+        offCtx.putImageData(imgData, 0, 0)
+
+        const rawBlob: Blob | null = await new Promise((resolve) =>
+            offscreen.toBlob((b) => resolve(b), 'image/png')
+        )
+        if (!rawBlob) return null
+
+        const rawBytes = new Uint8Array(await rawBlob.arrayBuffer())
+        const watermarkedBytes = injectPngTextChunk(rawBytes, PNG_WATERMARK_KEY, encodeTraceToken(payload))
+        return {
+            blob: new Blob([watermarkedBytes.buffer as ArrayBuffer], { type: 'image/png' }),
+            bytes: watermarkedBytes
+        }
+    }
+
     const handleCopy = async () => {
         const canvas = canvasRef.current
         if (!canvas) return
         try {
-            canvas.toBlob(async (blob) => {
-                if (blob && navigator.clipboard?.write) {
-                    await navigator.clipboard.write([
-                        new ClipboardItem({ 'image/png': blob })
-                    ])
-                    setCopied(true)
-                    setTimeout(() => setCopied(false), 2200)
-                    window.electronAPI?.trackEvent?.('code_image_exported', { language, action: 'clipboard', theme: theme.id })
-                }
-            }, 'image/png')
+            const pkg = await createWatermarkedPng(canvas)
+            if (pkg && navigator.clipboard?.write) {
+                await navigator.clipboard.write([
+                    new ClipboardItem({ 'image/png': pkg.blob })
+                ])
+                setCopied(true)
+                setTimeout(() => setCopied(false), 2200)
+                window.electronAPI?.trackEvent?.('code_image_exported', { language, action: 'clipboard', theme: theme.id })
+            }
         } catch (err) {
             console.error('Failed to copy code card:', err)
         }
     }
 
-    const handleDownload = () => {
+    const handleDownload = async () => {
         const canvas = canvasRef.current
         if (!canvas) return
-        const url = canvas.toDataURL('image/png')
-        const link = document.createElement('a')
         const cleanName = (fileName || 'snippet').replace(/\.[^/.]+$/, '')
-        link.download = `${cleanName}-carboncode.png`
-        link.href = url
-        link.click()
-        window.electronAPI?.trackEvent?.('code_image_exported', { language, action: 'png', theme: theme.id })
+        const suggestedFileName = `${cleanName}-carboncode.png`
+
+        try {
+            const pkg = await createWatermarkedPng(canvas)
+            if (!pkg) return
+
+            if (window.electronAPI?.saveWatermarkedPng) {
+                const res = await window.electronAPI.saveWatermarkedPng({
+                    bytes: pkg.bytes,
+                    suggestedFileName
+                })
+                if (res?.canceled) return
+            } else {
+                const url = URL.createObjectURL(pkg.blob)
+                const link = document.createElement('a')
+                link.download = suggestedFileName
+                link.href = url
+                link.click()
+                setTimeout(() => URL.revokeObjectURL(url), 1000)
+            }
+            window.electronAPI?.trackEvent?.('code_image_exported', { language, action: 'png', theme: theme.id })
+        } catch (err) {
+            console.error('Failed to save code card:', err)
+        }
     }
 
     return (
@@ -435,6 +504,12 @@ export const CodeImageModal: React.FC<CodeImageModalProps> = ({
                                 <span>Export Code Snippet</span>
                                 <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-carbon-accent/15 text-carbon-accent font-normal">
                                     High-DPI Retina
+                                </span>
+                                <span
+                                    className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-normal"
+                                    title="Invisible pixel & metadata watermark embeds your device user, save time & export timestamp"
+                                >
+                                    🛡️ Hidden Authorship Trace
                                 </span>
                             </h2>
                             <p className="text-xs text-carbon-text-muted">
@@ -456,20 +531,9 @@ export const CodeImageModal: React.FC<CodeImageModalProps> = ({
                 {/* Body: Canvas Preview + Controls */}
                 <div className="flex-1 flex flex-col md:flex-row min-h-0 overflow-hidden">
                     {/* Live Preview Area */}
-                    <div
-                        ref={previewContainerRef}
-                        className="flex-1 p-6 overflow-auto bg-carbon-bg/60 min-h-[340px] focus:outline-none"
-                        tabIndex={0}
-                    >
-                        <div className="min-h-full min-w-fit w-full flex flex-col items-center justify-start py-2">
-                            <div className="m-auto shadow-2xl rounded-lg overflow-hidden border border-white/10 shrink-0">
-                                <canvas
-                                    ref={canvasRef}
-                                    className="block cursor-pointer"
-                                    onClick={handleCopy}
-                                    title="Click to copy image to clipboard"
-                                />
-                            </div>
+                    <div className="flex-1 p-6 overflow-auto flex items-center justify-center bg-carbon-bg/60 min-h-[340px]">
+                        <div className="shadow-2xl rounded-lg overflow-hidden border border-white/10 max-w-full">
+                            <canvas ref={canvasRef} className="block max-w-full h-auto cursor-pointer" onClick={handleCopy} title="Click to Copy" />
                         </div>
                     </div>
 
@@ -485,11 +549,10 @@ export const CodeImageModal: React.FC<CodeImageModalProps> = ({
                                     <button
                                         key={t.id}
                                         onClick={() => setTheme(t)}
-                                        className={`h-11 rounded-lg border flex flex-col items-center justify-end p-1 transition-all relative overflow-hidden ${
-                                            theme.id === t.id
-                                                ? 'border-carbon-accent ring-2 ring-carbon-accent/30 scale-102'
-                                                : 'border-carbon-border hover:border-carbon-border-subtle opacity-80 hover:opacity-100'
-                                        }`}
+                                        className={`h-11 rounded-lg border flex flex-col items-center justify-end p-1 transition-all relative overflow-hidden ${theme.id === t.id
+                                            ? 'border-carbon-accent ring-2 ring-carbon-accent/30 scale-102'
+                                            : 'border-carbon-border hover:border-carbon-border-subtle opacity-80 hover:opacity-100'
+                                            }`}
                                         style={{ background: t.cssBackground }}
                                         title={t.name}
                                     >
@@ -509,109 +572,32 @@ export const CodeImageModal: React.FC<CodeImageModalProps> = ({
                             <div className="grid grid-cols-3 gap-1.5 p-1 bg-carbon-surface rounded-lg border border-carbon-border">
                                 <button
                                     onClick={() => setWindowStyle('mac')}
-                                    className={`py-1.5 rounded text-center font-medium transition-colors ${
-                                        windowStyle === 'mac'
-                                            ? 'bg-carbon-accent text-white shadow-sm'
-                                            : 'text-carbon-text-secondary hover:text-white'
-                                    }`}
+                                    className={`py-1.5 rounded text-center font-medium transition-colors ${windowStyle === 'mac'
+                                        ? 'bg-carbon-accent text-white shadow-sm'
+                                        : 'text-carbon-text-secondary hover:text-white'
+                                        }`}
                                 >
                                     🔴 macOS
                                 </button>
                                 <button
                                     onClick={() => setWindowStyle('win')}
-                                    className={`py-1.5 rounded text-center font-medium transition-colors ${
-                                        windowStyle === 'win'
-                                            ? 'bg-carbon-accent text-white shadow-sm'
-                                            : 'text-carbon-text-secondary hover:text-white'
-                                    }`}
+                                    className={`py-1.5 rounded text-center font-medium transition-colors ${windowStyle === 'win'
+                                        ? 'bg-carbon-accent text-white shadow-sm'
+                                        : 'text-carbon-text-secondary hover:text-white'
+                                        }`}
                                 >
                                     🗖 Windows
                                 </button>
                                 <button
                                     onClick={() => setWindowStyle('none')}
-                                    className={`py-1.5 rounded text-center font-medium transition-colors ${
-                                        windowStyle === 'none'
-                                            ? 'bg-carbon-accent text-white shadow-sm'
-                                            : 'text-carbon-text-secondary hover:text-white'
-                                    }`}
+                                    className={`py-1.5 rounded text-center font-medium transition-colors ${windowStyle === 'none'
+                                        ? 'bg-carbon-accent text-white shadow-sm'
+                                        : 'text-carbon-text-secondary hover:text-white'
+                                        }`}
                                 >
                                     Clean
                                 </button>
                             </div>
-                        </div>
-
-                        {/* Line Range Selector */}
-                        <div className="p-2.5 rounded-lg bg-carbon-surface border border-carbon-border">
-                            <div className="flex justify-between items-center text-carbon-text-secondary mb-2">
-                                <span className="font-semibold uppercase tracking-wider text-[11px]">Line Range</span>
-                                <span className="font-mono text-[11px] text-carbon-accent">
-                                    Lines {startLine} – {endLine} ({lines.length})
-                                </span>
-                            </div>
-                            <div className="grid grid-cols-2 gap-2">
-                                <div>
-                                    <span className="text-[10px] text-carbon-text-muted block mb-0.5">Start Line</span>
-                                    <input
-                                        type="number"
-                                        min={1}
-                                        max={endLine}
-                                        value={startLine}
-                                        onChange={(e) => {
-                                            const val = Math.max(1, Math.min(Number(e.target.value) || 1, endLine))
-                                            setStartLine(val)
-                                        }}
-                                        className="w-full bg-carbon-elevated border border-carbon-border rounded px-2 py-1 text-xs text-carbon-text-primary focus:border-carbon-accent outline-none font-mono"
-                                    />
-                                </div>
-                                <div>
-                                    <span className="text-[10px] text-carbon-text-muted block mb-0.5">End Line</span>
-                                    <input
-                                        type="number"
-                                        min={startLine}
-                                        max={allLines.length}
-                                        value={endLine}
-                                        onChange={(e) => {
-                                            const val = Math.min(allLines.length, Math.max(Number(e.target.value) || startLine, startLine))
-                                            setEndLine(val)
-                                        }}
-                                        className="w-full bg-carbon-elevated border border-carbon-border rounded px-2 py-1 text-xs text-carbon-text-primary focus:border-carbon-accent outline-none font-mono"
-                                    />
-                                </div>
-                            </div>
-                            {allLines.length > 30 && (
-                                <div className="flex gap-1.5 mt-2">
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            setStartLine(1)
-                                            setEndLine(allLines.length)
-                                        }}
-                                        className="text-[10px] px-2 py-0.5 rounded bg-carbon-secondary text-carbon-text-secondary hover:text-white"
-                                    >
-                                        All ({allLines.length})
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            setStartLine(1)
-                                            setEndLine(Math.min(30, allLines.length))
-                                        }}
-                                        className="text-[10px] px-2 py-0.5 rounded bg-carbon-secondary text-carbon-text-secondary hover:text-white"
-                                    >
-                                        First 30
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            setStartLine(1)
-                                            setEndLine(Math.min(50, allLines.length))
-                                        }}
-                                        className="text-[10px] px-2 py-0.5 rounded bg-carbon-secondary text-carbon-text-secondary hover:text-white"
-                                    >
-                                        First 50
-                                    </button>
-                                </div>
-                            )}
                         </div>
 
                         {/* Padding & Font Size */}
@@ -676,11 +662,10 @@ export const CodeImageModal: React.FC<CodeImageModalProps> = ({
                         <div className="mt-auto pt-4 flex flex-col gap-2">
                             <button
                                 onClick={handleCopy}
-                                className={`w-full py-2.5 px-4 rounded-lg font-medium text-xs flex items-center justify-center gap-2 transition-all shadow-md ${
-                                    copied
-                                        ? 'bg-green-600 text-white'
-                                        : 'bg-carbon-accent hover:bg-carbon-accent-hover text-white'
-                                }`}
+                                className={`w-full py-2.5 px-4 rounded-lg font-medium text-xs flex items-center justify-center gap-2 transition-all shadow-md ${copied
+                                    ? 'bg-green-600 text-white'
+                                    : 'bg-carbon-accent hover:bg-carbon-accent-hover text-white'
+                                    }`}
                             >
                                 {copied ? (
                                     <>

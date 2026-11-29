@@ -14,6 +14,8 @@ import NavigationRail, { NavItem } from './components/NavigationRail'
 import CodingScreen from './components/CodingScreen'
 import KeyboardShortcutsModal from './components/KeyboardShortcutsModal'
 import CodeImageModal from './components/CodeImageModal'
+import LabReportModal from './components/LabReportModal'
+import WatermarkVerifierModal from './components/WatermarkVerifierModal'
 import UpdateNotificationToast from './components/UpdateNotificationToast'
 import { useFileManager } from './hooks/useFileManager'
 import { SupportedLanguage, getLanguageFromFileName } from './types/language'
@@ -122,6 +124,8 @@ function App() {
     const [currentView, setCurrentView] = useState<'dashboard' | 'editor'>('dashboard')
     const [showShortcutsModal, setShowShortcutsModal] = useState<boolean>(false)
     const [showCodeImageModal, setShowCodeImageModal] = useState<boolean>(false)
+    const [showLabReportModal, setShowLabReportModal] = useState<boolean>(false)
+    const [showWatermarkVerifierModal, setShowWatermarkVerifierModal] = useState<boolean>(false)
     const [showExplorer, setShowExplorer] = useState<boolean>(false)
     const [showFind, setShowFind] = useState<boolean>(false)
     const [showSearch, setShowSearch] = useState<boolean>(false)
@@ -1240,6 +1244,8 @@ function App() {
                 onOpenSettings={() => setShowSettings(true)}
                 onOpenHelp={() => setShowShortcutsModal(true)}
                 onExportImage={() => setShowCodeImageModal(true)}
+                onExportPdf={() => setShowLabReportModal(true)}
+                onInspectWatermark={() => setShowWatermarkVerifierModal(true)}
                 consoleMode={settings.consoleMode || 'integrated'}
                 onConsoleModeChange={(mode) => handleUpdateSetting('consoleMode', mode)}
             />
@@ -1466,7 +1472,23 @@ function App() {
                     return activeTab?.content || '// No code to export'
                 })()}
                 fileName={activeTab?.fileName || 'Untitled.cpp'}
+                filePath={activeTab?.filePath}
                 language={activeTab?.language || 'cpp'}
+            />
+
+            {/* 1-Click Lab Submission PDF Exporter */}
+            <LabReportModal
+                isOpen={showLabReportModal}
+                onClose={() => setShowLabReportModal(false)}
+                tabs={tabs}
+                activeTabId={activeTabId}
+                compilationResult={compilationResult}
+            />
+
+            {/* Hidden Export Watermark Verifier / Inspector */}
+            <WatermarkVerifierModal
+                isOpen={showWatermarkVerifierModal}
+                onClose={() => setShowWatermarkVerifierModal(false)}
             />
 
             {/* In-App Background Update Notification */}
