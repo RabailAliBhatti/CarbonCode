@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react'
 import { FileTab } from './TabBar'
 import { buildLabReportHtml } from '../utils/labPdfTemplate'
-import { encodeTraceToken, ExportWatermarkPayload, sha256Hex } from '../utils/exportWatermark'
+import { encodeStealthPdfRef, ExportWatermarkPayload, sha256Hex } from '../utils/exportWatermark'
 
 interface CompilationResult {
     success: boolean
@@ -117,7 +117,7 @@ export const LabReportModal: React.FC<LabReportModalProps> = ({
                 codeSha256
             }
 
-            const traceToken = encodeTraceToken(payload)
+            const traceToken = encodeStealthPdfRef(payload)
             const dateStr = new Date().toLocaleDateString(undefined, {
                 year: 'numeric',
                 month: 'short',
@@ -142,8 +142,7 @@ export const LabReportModal: React.FC<LabReportModalProps> = ({
                 includeOutput,
                 outputText: compilationResult?.output || '',
                 outputError: compilationResult?.error || '',
-                executionTimeMs: compilationResult?.executionTime,
-                traceToken
+                executionTimeMs: compilationResult?.executionTime
             })
 
             const safeBase = (labTitle || primaryTab.fileName || 'Lab-Report')
@@ -190,12 +189,9 @@ export const LabReportModal: React.FC<LabReportModalProps> = ({
                         <div>
                             <h2 className="text-sm font-semibold text-carbon-text-primary flex items-center gap-2">
                                 <span>Export Lab Submission PDF</span>
-                                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-normal">
-                                    🛡️ Embedded Authorship Watermark
-                                </span>
                             </h2>
                             <p className="text-xs text-carbon-text-muted">
-                                Print-ready academic A4 PDF with syntax highlighting, console output &amp; hidden provenance trace.
+                                Print-ready academic A4 PDF with syntax-highlighted source code &amp; console output.
                             </p>
                         </div>
                     </div>
@@ -355,7 +351,7 @@ export const LabReportModal: React.FC<LabReportModalProps> = ({
                 {/* Footer */}
                 <div className="px-5 py-3.5 border-t border-carbon-border bg-carbon-secondary/40 flex items-center justify-between">
                     <span className="text-[11px] text-carbon-text-muted">
-                        Hidden watermark embeds device user, save time &amp; export time.
+                        Ready for academic A4 submission.
                     </span>
                     <div className="flex items-center gap-2">
                         <button

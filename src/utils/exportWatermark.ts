@@ -1,10 +1,10 @@
 /**
- * Hidden Authorship & Timestamp Watermark Engine for CarbonCode
+ * Stealth Authorship & Timestamp Metadata Engine for CarbonCode
  *
- * Embeds tamper-evident metadata (device username, hostname, code saved timestamp,
- * export timestamp, and SHA-256 fingerprint) invisibly inside:
- *   1. Exported PNG images (RGB Least-Significant-Bit pixel steganography + PNG tEXt chunk)
- *   2. Exported Lab Report PDFs (encoded CCW1 token in PDF document text stream / metadata)
+ * Embeds tamper-evident provenance metadata (device username, hostname, code saved timestamp,
+ * export timestamp, and SHA-256 fingerprint) using XOR-scrambled binary packets:
+ *   1. PNG images: RGB Least-Significant-Bit pixel steganography (no text chunks)
+ *   2. PDF reports: Neutral hex `/DocRef` entry in PDF Document Info dictionary
  */
 
 export interface ExportWatermarkPayload {
@@ -20,13 +20,29 @@ export interface ExportWatermarkPayload {
 
 export interface ExtractedWatermarkResult {
     found: boolean
-    source?: 'png-lsb' | 'png-chunk' | 'pdf-stream'
+    source?: 'png-lsb' | 'pdf-docref'
     payload?: ExportWatermarkPayload
     error?: string
 }
 
-const MAGIC = [0x43, 0x43, 0x57, 0x31] // 'CCW1'
-export const PNG_WATERMARK_KEY = 'CarbonCode-Trace'
+// Non-ASCII 4-byte binary header
+const MAGIC = [0x9a, 0x3f, 0xc1, 0x7e]
+
+// 32-byte key for symmetric XOR scrambling of serialized JSON bytes
+const XOR_KEY = new Uint8Array([
+    0x5c, 0xa3, 0x19, 0xe4, 0x72, 0x8b, 0x3d, 0xf1,
+    0x26, 0xc9, 0x45, 0x90, 0xde, 0x11, 0x67, 0xb8,
+    0x04, 0x7f, 0xd2, 0x39, 0x81, 0x55, 0xae, 0x23,
+    0x9c, 0x4e, 0xf7, 0x60, 0x1b, 0xc4, 0x88, 0x3a
+])
+
+export function xorScramble(bytes: Uint8Array): Uint8Array {
+    const out = new Uint8Array(bytes.length)
+    for (let i = 0; i < bytes.length; i++) {
+        out[i] = bytes[i] ^ XOR_KEY[(i * 7 + 3) % XOR_KEY.length]
+    }
+    return out
+}
 
 // Standard IEEE 802.3 CRC32 lookup table
 const CRC_TABLE = (() => {
@@ -61,7 +77,6 @@ export async function sha256Hex(text: string): Promise<string> {
             .map((b) => b.toString(16).padStart(2, '0'))
             .join('')
     }
-    // Lightweight fallback digest for restricted environments
     const h1 = crc32(bytes).toString(16).padStart(8, '0')
     const reversed = new Uint8Array(bytes).reverse()
     const h2 = crc32(reversed).toString(16).padStart(8, '0')
@@ -82,24 +97,54 @@ function bytesBEToUint32(b0: number, b1: number, b2: number, b3: number): number
 }
 
 /**
- * Encodes an ExportWatermarkPayload into a binary packet:
- *   [4B Magic 'CCW1'][4B Length][4B CRC32][UTF-8 JSON]
+ * Encodes an ExportWatermarkPayload into an obfuscated binary packet:
+ *   [4B Magic][4B Length][4B Plaintext CRC32][XOR-scrambled UTF-8 JSON]
  */
 export function serializeWatermarkPacket(payload: ExportWatermarkPayload): Uint8Array {
-    const jsonBytes = new TextEncoder().encode(JSON.stringify(payload))
-    const checksum = crc32(jsonBytes)
-    const packet = new Uint8Array(12 + jsonBytes.length)
+    const plainBytes = new TextEncoder().encode(JSON.stringify(payload))
+    const checksum = crc32(plainBytes)
+    const scrambled = xorScramble(plainBytes)
+
+    const packet = new Uint8Array(12 + scrambled.length)
     packet.set(MAGIC, 0)
-    packet.set(uint32ToBytesBE(jsonBytes.length), 4)
+    packet.set(uint32ToBytesBE(scrambled.length), 4)
     packet.set(uint32ToBytesBE(checksum), 8)
-    packet.set(jsonBytes, 12)
+    packet.set(scrambled, 12)
     return packet
 }
 
+export function deserializeWatermarkPacket(packet: Uint8Array): ExportWatermarkPayload | null {
+    if (packet.length < 14) return null
+    for (let i = 0; i < 4; i++) {
+        if (packet[i] !== MAGIC[i]) return null
+    }
+
+    const length = bytesBEToUint32(packet[4], packet[5], packet[6], packet[7])
+    const expectedCrc = bytesBEToUint32(packet[8], packet[9], packet[10], packet[11])
+    if (length === 0 || length > 32768 || 12 + length > packet.length) {
+        return null
+    }
+
+    const scrambled = packet.subarray(12, 12 + length)
+    const plainBytes = xorScramble(scrambled)
+    if (crc32(plainBytes) !== expectedCrc) {
+        return null
+    }
+
+    try {
+        const parsed = JSON.parse(new TextDecoder().decode(plainBytes))
+        if (parsed && parsed.v === 1 && typeof parsed.deviceUser === 'string') {
+            return parsed as ExportWatermarkPayload
+        }
+        return null
+    } catch {
+        return null
+    }
+}
+
 /**
- * Embeds the watermark packet into the RGB least-significant bits of RGBA pixel data.
+ * Embeds the scrambled binary packet into the RGB least-significant bits of RGBA pixel data.
  * Skips the Alpha channel so premultiplication never alters the bits.
- * Modifies `rgba` in place and returns `true` if capacity was sufficient.
  */
 export function encodeWatermarkIntoRgba(
     rgba: Uint8ClampedArray | Uint8Array,
@@ -108,7 +153,7 @@ export function encodeWatermarkIntoRgba(
     const packet = serializeWatermarkPacket(payload)
     const totalBits = packet.length * 8
     const pixelCount = Math.floor(rgba.length / 4)
-    const maxCapacityBits = pixelCount * 3 // 3 channels (R, G, B) per pixel
+    const maxCapacityBits = pixelCount * 3
 
     if (totalBits > maxCapacityBits) {
         return false
@@ -120,7 +165,7 @@ export function encodeWatermarkIntoRgba(
         for (let b = 7; b >= 0; b--) {
             const bit = (byte >> b) & 1
             const pixelIdx = Math.floor(bitIndex / 3)
-            const channelOffset = bitIndex % 3 // 0=R, 1=G, 2=B
+            const channelOffset = bitIndex % 3
             const rgbaOffset = pixelIdx * 4 + channelOffset
             rgba[rgbaOffset] = (rgba[rgbaOffset] & 0xfe) | bit
             bitIndex++
@@ -151,205 +196,42 @@ export function extractWatermarkFromRgba(rgba: Uint8ClampedArray | Uint8Array): 
         return val
     }
 
-    // 1. Check 4-byte magic 'CCW1'
     for (let i = 0; i < 4; i++) {
         if (readByteAt(i) !== MAGIC[i]) {
             return null
         }
     }
 
-    // 2. Read payload length & CRC32
     const length = bytesBEToUint32(readByteAt(4), readByteAt(5), readByteAt(6), readByteAt(7))
-    const expectedCrc = bytesBEToUint32(readByteAt(8), readByteAt(9), readByteAt(10), readByteAt(11))
-
     if (length === 0 || length > 32768 || 12 + length > maxCapacityBytes) {
         return null
     }
 
-    // 3. Read payload bytes and verify CRC32
-    const payloadBytes = new Uint8Array(length)
-    for (let i = 0; i < length; i++) {
-        payloadBytes[i] = readByteAt(12 + i)
+    const packet = new Uint8Array(12 + length)
+    for (let i = 0; i < packet.length; i++) {
+        packet[i] = readByteAt(i)
     }
 
-    if (crc32(payloadBytes) !== expectedCrc) {
-        return null
-    }
-
-    try {
-        const parsed = JSON.parse(new TextDecoder().decode(payloadBytes))
-        if (parsed && parsed.v === 1 && typeof parsed.deviceUser === 'string') {
-            return parsed as ExportWatermarkPayload
-        }
-        return null
-    } catch {
-        return null
-    }
-}
-
-const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
-
-function isValidPng(bytes: Uint8Array): boolean {
-    if (bytes.length < 8) return false
-    for (let i = 0; i < 8; i++) {
-        if (bytes[i] !== PNG_SIGNATURE[i]) return false
-    }
-    return true
+    return deserializeWatermarkPacket(packet)
 }
 
 /**
- * Injects a lossless PNG tEXt chunk prior to IEND with valid PNG chunk CRC32.
+ * Encodes payload into an unobtrusive lowercase hex string suitable for `/DocRef (...)` in PDF.
  */
-export function injectPngTextChunk(pngBytes: Uint8Array, key: string, value: string): Uint8Array {
-    if (!isValidPng(pngBytes)) return pngBytes
+export function encodeStealthPdfRef(payload: ExportWatermarkPayload): string {
+    const packet = serializeWatermarkPacket(payload)
+    return Array.from(packet)
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('')
+}
 
-    const keyBytes = new TextEncoder().encode(key)
-    const valBytes = new TextEncoder().encode(value)
-    const chunkData = new Uint8Array(keyBytes.length + 1 + valBytes.length)
-    chunkData.set(keyBytes, 0)
-    chunkData[keyBytes.length] = 0 // null separator per PNG tEXt spec
-    chunkData.set(valBytes, keyBytes.length + 1)
-
-    const typeBytes = new TextEncoder().encode('tEXt')
-    const crcInput = new Uint8Array(4 + chunkData.length)
-    crcInput.set(typeBytes, 0)
-    crcInput.set(chunkData, 4)
-    const chunkCrc = crc32(crcInput)
-
-    const fullChunk = new Uint8Array(4 + 4 + chunkData.length + 4)
-    fullChunk.set(uint32ToBytesBE(chunkData.length), 0)
-    fullChunk.set(typeBytes, 4)
-    fullChunk.set(chunkData, 8)
-    fullChunk.set(uint32ToBytesBE(chunkCrc), 8 + chunkData.length)
-
-    // Walk chunks to locate IEND
-    let offset = 8
-    let iendOffset = -1
-    while (offset + 12 <= pngBytes.length) {
-        const len = bytesBEToUint32(
-            pngBytes[offset],
-            pngBytes[offset + 1],
-            pngBytes[offset + 2],
-            pngBytes[offset + 3]
-        )
-        const type = String.fromCharCode(
-            pngBytes[offset + 4],
-            pngBytes[offset + 5],
-            pngBytes[offset + 6],
-            pngBytes[offset + 7]
-        )
-        if (type === 'IEND') {
-            iendOffset = offset
-            break
-        }
-        offset += 12 + len
+function hexToBytes(hex: string): Uint8Array | null {
+    if (hex.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(hex)) return null
+    const out = new Uint8Array(hex.length / 2)
+    for (let i = 0; i < out.length; i++) {
+        out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16)
     }
-
-    if (iendOffset === -1) return pngBytes
-
-    const out = new Uint8Array(pngBytes.length + fullChunk.length)
-    out.set(pngBytes.subarray(0, iendOffset), 0)
-    out.set(fullChunk, iendOffset)
-    out.set(pngBytes.subarray(iendOffset), iendOffset + fullChunk.length)
     return out
-}
-
-/**
- * Reads a custom tEXt chunk from PNG binary bytes.
- */
-export function extractPngTextChunk(pngBytes: Uint8Array, key: string): string | null {
-    if (!isValidPng(pngBytes)) return null
-
-    let offset = 8
-    while (offset + 12 <= pngBytes.length) {
-        const len = bytesBEToUint32(
-            pngBytes[offset],
-            pngBytes[offset + 1],
-            pngBytes[offset + 2],
-            pngBytes[offset + 3]
-        )
-        const type = String.fromCharCode(
-            pngBytes[offset + 4],
-            pngBytes[offset + 5],
-            pngBytes[offset + 6],
-            pngBytes[offset + 7]
-        )
-
-        if (offset + 12 + len > pngBytes.length) break
-
-        if (type === 'tEXt') {
-            const data = pngBytes.subarray(offset + 8, offset + 8 + len)
-            const sepIndex = data.indexOf(0)
-            if (sepIndex > 0) {
-                const chunkKey = new TextDecoder().decode(data.subarray(0, sepIndex))
-                if (chunkKey === key) {
-                    return new TextDecoder().decode(data.subarray(sepIndex + 1))
-                }
-            }
-        }
-
-        if (type === 'IEND') break
-        offset += 12 + len
-    }
-
-    return null
-}
-
-function toBase64Url(bytes: Uint8Array): string {
-    let bin = ''
-    for (let i = 0; i < bytes.length; i++) {
-        bin += String.fromCharCode(bytes[i])
-    }
-    const b64 = typeof btoa === 'function'
-        ? btoa(bin)
-        : Buffer.from(bytes).toString('base64')
-    return b64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
-}
-
-function fromBase64Url(str: string): Uint8Array {
-    const padded = str.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((str.length + 3) % 4)
-    if (typeof atob === 'function') {
-        const bin = atob(padded)
-        const out = new Uint8Array(bin.length)
-        for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
-        return out
-    }
-    return new Uint8Array(Buffer.from(padded, 'base64'))
-}
-
-/**
- * Encodes payload into a compact ASCII token `CCW1:<base64url>.<crc32hex>`
- * suitable for invisible PDF text streams or PNG tEXt chunks.
- */
-export function encodeTraceToken(payload: ExportWatermarkPayload): string {
-    const jsonBytes = new TextEncoder().encode(JSON.stringify(payload))
-    const checksumHex = crc32(jsonBytes).toString(16).padStart(8, '0')
-    return `CCW1:${toBase64Url(jsonBytes)}.${checksumHex}`
-}
-
-/**
- * Decodes and verifies a `CCW1:<base64url>.<crc32hex>` token from arbitrary text.
- */
-export function decodeTraceTokenFromText(text: string): ExportWatermarkPayload | null {
-    // Allow optional whitespace/newlines inserted by PDF line wrapping inside token search
-    const match = text.match(/CCW1:([A-Za-z0-9_-]+)\.([0-9a-fA-F]{8})/)
-    if (!match) return null
-
-    try {
-        const [, b64Part, hexCrc] = match
-        const jsonBytes = fromBase64Url(b64Part)
-        const computedHex = crc32(jsonBytes).toString(16).padStart(8, '0')
-        if (computedHex.toLowerCase() !== hexCrc.toLowerCase()) {
-            return null
-        }
-        const parsed = JSON.parse(new TextDecoder().decode(jsonBytes))
-        if (parsed && parsed.v === 1 && typeof parsed.deviceUser === 'string') {
-            return parsed as ExportWatermarkPayload
-        }
-        return null
-    } catch {
-        return null
-    }
 }
 
 function escapePdfLiteralString(str: string): string {
@@ -361,16 +243,16 @@ function escapePdfLiteralString(str: string): string {
 }
 
 /**
- * Appends a valid PDF incremental update (ISO 32000-1 §7.5.6) setting PDF Document Info
- * metadata (/Author, /Creator, /Title, /Keywords containing the CCW1 trace token).
- * Falls back cleanly to a trailing PDF comment if classic xref trailer is not present.
+ * Appends a valid PDF incremental update (ISO 32000-1 §7.5.6) setting ordinary PDF Document Info
+ * properties (/Title, /Author, /Subject, /Creator) plus an unobtrusive `/DocRef (<hex>)` entry.
  */
 export function embedWatermarkInPdfBytes(
     pdfBytes: Uint8Array,
     payload: ExportWatermarkPayload,
-    documentTitle = 'CarbonCode Lab Report'
+    documentTitle = 'Lab Assignment Submission',
+    studentAuthor = ''
 ): Uint8Array {
-    const token = encodeTraceToken(payload)
+    const docRefHex = encodeStealthPdfRef(payload)
     const latinText = new TextDecoder('latin1').decode(pdfBytes)
 
     const startxrefIdx = latinText.lastIndexOf('startxref')
@@ -387,17 +269,16 @@ export function embedWatermarkInPdfBytes(
             const rootRef = rootMatch[1]
             const prevXref = prevMatch[1]
 
-            // Ensure leading newline after existing %%EOF
             const prefix = pdfBytes[pdfBytes.length - 1] === 0x0a ? '' : '\n'
             const newObjOffset = pdfBytes.length + prefix.length
 
             const infoObj =
                 `${newObjNum} 0 obj\n` +
                 `<< /Title (${escapePdfLiteralString(documentTitle)}) ` +
-                `/Author (${escapePdfLiteralString(payload.deviceUser)}) ` +
-                `/Subject (CarbonCode Verified Export) ` +
+                `/Author (${escapePdfLiteralString(studentAuthor || payload.deviceUser)}) ` +
+                `/Subject (Lab Assignment Submission) ` +
                 `/Creator (CarbonCode IDE) ` +
-                `/Keywords (${token}) >>\n` +
+                `/DocRef (${docRefHex}) >>\n` +
                 `endobj\n`
 
             const xrefOffset = newObjOffset + infoObj.length
@@ -420,8 +301,7 @@ export function embedWatermarkInPdfBytes(
         }
     }
 
-    // Fallback: append valid PDF comment line
-    const fallback = new TextEncoder().encode(`\n% ${token}\n`)
+    const fallback = new TextEncoder().encode(`\n% /DocRef (${docRefHex})\n`)
     const out = new Uint8Array(pdfBytes.length + fallback.length)
     out.set(pdfBytes, 0)
     out.set(fallback, pdfBytes.length)
@@ -429,20 +309,21 @@ export function embedWatermarkInPdfBytes(
 }
 
 /**
- * Extracts a CCW1 authorship trace token from raw PDF bytes.
+ * Extracts and verifies the stealth `/DocRef (<hex>)` watermark from raw PDF bytes.
  */
 export function extractWatermarkFromPdfBytes(pdfBytes: Uint8Array): ExportWatermarkPayload | null {
     const text = new TextDecoder('latin1').decode(pdfBytes)
-    // Prefer the last occurrence (incremental update / latest export metadata)
-    const regex = /CCW1:([A-Za-z0-9_-]+)\.([0-9a-fA-F]{8})/g
+    const regex = /\/DocRef\s*\(([0-9a-fA-F]{28,})\)/g
     let lastPayload: ExportWatermarkPayload | null = null
     let m: RegExpExecArray | null
     while ((m = regex.exec(text)) !== null) {
-        const decoded = decodeTraceTokenFromText(m[0])
-        if (decoded) {
-            lastPayload = decoded
+        const packet = hexToBytes(m[1])
+        if (packet) {
+            const decoded = deserializeWatermarkPacket(packet)
+            if (decoded) {
+                lastPayload = decoded
+            }
         }
     }
     return lastPayload
 }
-

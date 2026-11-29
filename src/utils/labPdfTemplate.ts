@@ -27,7 +27,6 @@ export interface LabReportOptions {
     outputText: string
     outputError: string
     executionTimeMs?: number
-    traceToken: string
 }
 
 export function escapeHtml(str: string): string {
@@ -125,7 +124,7 @@ function highlightLineForPrint(line: string, language: string): string {
 }
 
 export function buildLabReportHtml(options: LabReportOptions): string {
-    const { metadata, files, includeOutput, outputText, outputError, executionTimeMs, traceToken } = options
+    const { metadata, files, includeOutput, outputText, outputError, executionTimeMs } = options
 
     const filesHtml = files.map((file) => {
         const lines = file.content.split('\n')
@@ -165,7 +164,6 @@ export function buildLabReportHtml(options: LabReportOptions): string {
 <meta charset="UTF-8" />
 <title>${escapeHtml(metadata.labTitle || 'Lab Submission')} - ${escapeHtml(metadata.studentName || 'Student')}</title>
 <meta name="author" content="${escapeHtml(metadata.studentName || '')}" />
-<meta name="keywords" content="${escapeHtml(traceToken)}" />
 <style>
   @page {
     size: A4;
@@ -326,16 +324,6 @@ export function buildLabReportHtml(options: LabReportOptions): string {
     font-size: 9px;
     color: #94a3b8;
   }
-  .cc-trace-invisible {
-    position: fixed;
-    bottom: 1px;
-    right: 2px;
-    font-size: 1px;
-    line-height: 1px;
-    color: rgba(255, 255, 255, 0.004);
-    user-select: none;
-    pointer-events: none;
-  }
 </style>
 </head>
 <body>
@@ -360,7 +348,6 @@ export function buildLabReportHtml(options: LabReportOptions): string {
   ${outputSectionHtml}
 
   <div class="footer-note">Generated with CarbonCode IDE</div>
-  <div class="cc-trace-invisible" aria-hidden="true">${escapeHtml(traceToken)}</div>
 </body>
 </html>`
 }

@@ -15,7 +15,6 @@ import CodingScreen from './components/CodingScreen'
 import KeyboardShortcutsModal from './components/KeyboardShortcutsModal'
 import CodeImageModal from './components/CodeImageModal'
 import LabReportModal from './components/LabReportModal'
-import WatermarkVerifierModal from './components/WatermarkVerifierModal'
 import UpdateNotificationToast from './components/UpdateNotificationToast'
 import { useFileManager } from './hooks/useFileManager'
 import { SupportedLanguage, getLanguageFromFileName } from './types/language'
@@ -125,7 +124,6 @@ function App() {
     const [showShortcutsModal, setShowShortcutsModal] = useState<boolean>(false)
     const [showCodeImageModal, setShowCodeImageModal] = useState<boolean>(false)
     const [showLabReportModal, setShowLabReportModal] = useState<boolean>(false)
-    const [showWatermarkVerifierModal, setShowWatermarkVerifierModal] = useState<boolean>(false)
     const [splitActiveTabId, setSplitActiveTabId] = useState<string | null>(null)
     const [showExplorer, setShowExplorer] = useState<boolean>(false)
     const [showFind, setShowFind] = useState<boolean>(false)
@@ -1346,7 +1344,6 @@ function App() {
                 onOpenHelp={() => setShowShortcutsModal(true)}
                 onExportImage={() => setShowCodeImageModal(true)}
                 onExportPdf={() => setShowLabReportModal(true)}
-                onInspectWatermark={() => setShowWatermarkVerifierModal(true)}
                 onAnalyzeBugs={() => { void handleAnalyzeBugs() }}
                 isAnalyzing={isAnalyzing}
                 consoleMode={settings.consoleMode || 'integrated'}
@@ -1591,12 +1588,6 @@ function App() {
                 tabs={tabs}
                 activeTabId={activeTabId}
                 compilationResult={compilationResult}
-            />
-
-            {/* Hidden Export Watermark Verifier / Inspector */}
-            <WatermarkVerifierModal
-                isOpen={showWatermarkVerifierModal}
-                onClose={() => setShowWatermarkVerifierModal(false)}
             />
 
             {/* In-App Background Update Notification */}

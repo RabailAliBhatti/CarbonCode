@@ -20,6 +20,7 @@ JAVA_SUPPORT_IMPLEMENTATION_PLAN.md
 feature-gaps-plan.md
 new-design/
 RELEASE_NOTES_*.md
+tools/instructor-verifier.html
 *.bat
 
 # IDE

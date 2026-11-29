@@ -7,7 +7,7 @@ describe('Academic Lab Report PDF Template', () => {
         expect(escapeHtml('cout << "A & B" << endl;')).toBe('cout &lt;&lt; &quot;A &amp; B&quot; &lt;&lt; endl;')
     })
 
-    it('renders metadata, multi-file source code, console output, and hidden trace token', () => {
+    it('renders clean academic HTML without visible watermark or trace DOM elements', () => {
         const html = buildLabReportHtml({
             metadata: {
                 studentName: 'Rabail Ali',
@@ -33,8 +33,7 @@ describe('Academic Lab Report PDF Template', () => {
             includeOutput: true,
             outputText: 'Hi',
             outputError: '',
-            executionTimeMs: 42,
-            traceToken: 'CCW1:eyJ2IjoxfQ.deadbeef'
+            executionTimeMs: 42
         })
 
         expect(html).toContain('Rabail Ali')
@@ -44,6 +43,8 @@ describe('Academic Lab Report PDF Template', () => {
         expect(html).toContain('&lt;iostream&gt;')
         expect(html).toContain('Execution Output')
         expect(html).toContain('Runtime: 42 ms')
-        expect(html).toContain('CCW1:eyJ2IjoxfQ.deadbeef')
+        expect(html).not.toContain('cc-trace-invisible')
+        expect(html).not.toContain('CCW1')
+        expect(html).not.toContain('keywords')
     })
 })

@@ -22,7 +22,6 @@ interface ToolbarProps {
     onOpenHelp?: () => void
     onExportImage?: () => void
     onExportPdf?: () => void
-    onInspectWatermark?: () => void
     onAnalyzeBugs?: () => void
     isAnalyzing?: boolean
     consoleMode?: ConsoleMode
@@ -62,7 +61,6 @@ export const Toolbar: React.FC<ToolbarProps> = ({
     onOpenHelp,
     onExportImage,
     onExportPdf,
-    onInspectWatermark,
     onAnalyzeBugs,
     isAnalyzing = false,
     consoleMode = 'integrated',
@@ -197,18 +195,6 @@ export const Toolbar: React.FC<ToolbarProps> = ({
                                         <span>Export Lab Report PDF</span>
                                     </div>
                                     <span className="text-blue-400/70 font-mono text-[10px]">A4</span>
-                                </button>
-                            )}
-                            {onInspectWatermark && (
-                                <button
-                                    onClick={() => { setMenuOpen(false); onInspectWatermark(); }}
-                                    className="w-full text-left px-3 py-2 hover:bg-carbon-elevated flex items-center justify-between text-emerald-400 font-medium"
-                                >
-                                    <div className="flex items-center gap-2">
-                                        <span className="text-xs">🔍</span>
-                                        <span>Inspect Export Watermark</span>
-                                    </div>
-                                    <span className="text-emerald-400/70 font-mono text-[10px]">Verify</span>
                                 </button>
                             )}
                             <div className="my-1 border-t border-carbon-border" />

@@ -578,9 +578,9 @@ function appendPdfWatermarkMetadata(
                 `${newObjNum} 0 obj\n` +
                 `<< /Title (${escapePdfLiteral(meta.title)}) ` +
                 `/Author (${escapePdfLiteral(meta.author)}) ` +
-                `/Subject (CarbonCode Verified Lab Report) ` +
+                `/Subject (Lab Assignment Submission) ` +
                 `/Creator (CarbonCode IDE) ` +
-                `/Keywords (${meta.keywords}) >>\n` +
+                `/DocRef (${meta.keywords}) >>\n` +
                 `endobj\n`
 
             const xrefOffset = newObjOffset + infoObj.length
@@ -599,7 +599,7 @@ function appendPdfWatermarkMetadata(
         }
     }
 
-    return Buffer.concat([pdfBuf, Buffer.from(`\n% ${meta.keywords}\n`, 'latin1')])
+    return Buffer.concat([pdfBuf, Buffer.from(`\n% /DocRef (${meta.keywords})\n`, 'latin1')])
 }
 
 // Export Lab Report PDF via hidden BrowserWindow + embedded authorship metadata

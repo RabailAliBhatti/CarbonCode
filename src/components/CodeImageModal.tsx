@@ -1,10 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react'
 import {
-    encodeTraceToken,
     encodeWatermarkIntoRgba,
     ExportWatermarkPayload,
-    injectPngTextChunk,
-    PNG_WATERMARK_KEY,
     sha256Hex
 } from '../utils/exportWatermark'
 
@@ -435,10 +432,9 @@ export const CodeImageModal: React.FC<CodeImageModalProps> = ({
         if (!rawBlob) return null
 
         const rawBytes = new Uint8Array(await rawBlob.arrayBuffer())
-        const watermarkedBytes = injectPngTextChunk(rawBytes, PNG_WATERMARK_KEY, encodeTraceToken(payload))
         return {
-            blob: new Blob([watermarkedBytes.buffer as ArrayBuffer], { type: 'image/png' }),
-            bytes: watermarkedBytes
+            blob: rawBlob,
+            bytes: rawBytes
         }
     }
 
@@ -504,12 +500,6 @@ export const CodeImageModal: React.FC<CodeImageModalProps> = ({
                                 <span>Export Code Snippet</span>
                                 <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-carbon-accent/15 text-carbon-accent font-normal">
                                     High-DPI Retina
-                                </span>
-                                <span
-                                    className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-normal"
-                                    title="Invisible pixel & metadata watermark embeds your device user, save time & export timestamp"
-                                >
-                                    🛡️ Hidden Authorship Trace
                                 </span>
                             </h2>
                             <p className="text-xs text-carbon-text-muted">
