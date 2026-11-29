@@ -156,6 +156,8 @@ interface EditorProps {
     onToggleBreakpoint?: () => void
     onToggleExplorer?: () => void
     onToggleSearch?: () => void
+    onToggleSplit?: () => void
+    isSecondaryPane?: boolean
 }
 
 // CarbonCode Dark theme colors
@@ -313,7 +315,9 @@ function Editor({
     onDebugContinue,
     onToggleBreakpoint,
     onToggleExplorer,
-    onToggleSearch
+    onToggleSearch,
+    onToggleSplit,
+    isSecondaryPane = false
 }: EditorProps) {
     const editorRef = useRef<monacoEditor.editor.IStandaloneCodeEditor | null>(null)
     const monacoRef = useRef<Monaco | null>(null)
@@ -353,6 +357,8 @@ function Editor({
     onToggleExplorerRef.current = onToggleExplorer
     const onToggleSearchRef = useRef(onToggleSearch)
     onToggleSearchRef.current = onToggleSearch
+    const onToggleSplitRef = useRef(onToggleSplit)
+    onToggleSplitRef.current = onToggleSplit
 
     // Dedicated models map and view states map per tab to fully isolate undo/redo and cursors
     const modelsMapRef = useRef<Map<string, monacoEditor.editor.ITextModel>>(new Map())
@@ -1359,6 +1365,11 @@ function Editor({
             onOpenSettingsRef.current?.()
         })
 
+        // Toggle Split Editor (Ctrl+\)
+        editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Backslash, () => {
+            onToggleSplitRef.current?.()
+        })
+
         // Start Debugging (Ctrl+F5)
         editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.F5, () => {
             onDebugStartRef.current?.()
@@ -1765,9 +1776,9 @@ function Editor({
         }
     }, [currentActiveTab?.content])
 
-    // Clean up models for closed tabs
+    // Clean up models for closed tabs (only managed by primary editor instance)
     useEffect(() => {
-        if (!tabs) return
+        if (isSecondaryPane || !tabs) return
         const currentTabIds = new Set(tabs.map(t => t.id))
         for (const [id, model] of modelsMapRef.current.entries()) {
             if (id !== '__default__' && !currentTabIds.has(id)) {

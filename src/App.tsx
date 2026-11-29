@@ -126,6 +126,7 @@ function App() {
     const [showCodeImageModal, setShowCodeImageModal] = useState<boolean>(false)
     const [showLabReportModal, setShowLabReportModal] = useState<boolean>(false)
     const [showWatermarkVerifierModal, setShowWatermarkVerifierModal] = useState<boolean>(false)
+    const [splitActiveTabId, setSplitActiveTabId] = useState<string | null>(null)
     const [showExplorer, setShowExplorer] = useState<boolean>(false)
     const [showFind, setShowFind] = useState<boolean>(false)
     const [showSearch, setShowSearch] = useState<boolean>(false)
@@ -421,6 +422,31 @@ function App() {
             updateTabContent(activeTabId, value)
         }
     }, [activeTabId, updateTabContent])
+
+    const handleSplitCodeChange = useCallback((value: string | undefined) => {
+        if (value !== undefined && splitActiveTabId) {
+            updateTabContent(splitActiveTabId, value)
+        }
+    }, [splitActiveTabId, updateTabContent])
+
+    // Clean up split view if split tab is closed
+    useEffect(() => {
+        if (splitActiveTabId && !tabs.some(t => t.id === splitActiveTabId)) {
+            setSplitActiveTabId(null)
+        }
+    }, [tabs, splitActiveTabId])
+
+    const handleToggleSplit = useCallback((targetTabId?: string) => {
+        if (targetTabId) {
+            setSplitActiveTabId(targetTabId)
+            return
+        }
+        setSplitActiveTabId((prev) => {
+            if (prev) return null
+            const otherTab = tabs.find(t => t.id !== activeTabId)
+            return otherTab?.id || activeTabId || null
+        })
+    }, [tabs, activeTabId])
 
     // New file handler
     const handleNewFile = useCallback(async () => {
@@ -1401,7 +1427,7 @@ function App() {
                             cursorPosition={cursorPosition}
                             settings={settings}
                             onRun={handleRun}
-                            onSave={() => handleSave()}
+                            onSave={(tabId?: string) => handleSave(tabId)}
                             onSaveAs={() => handleSaveAs()}
                             onCloseTab={() => {
                                 if (activeTabId) closeWithPrompt(activeTabId)
@@ -1448,6 +1474,10 @@ function App() {
                             onUpdateExplorerWidth={(w) => updateSetting('explorerWidth', w)}
                             onUpdateSetting={handleUpdateSetting}
                             onApplyQuickFix={handleApplyQuickFix}
+                            splitActiveTabId={splitActiveTabId}
+                            onSplitTabChange={setSplitActiveTabId}
+                            onToggleSplit={handleToggleSplit}
+                            onSplitCodeChange={handleSplitCodeChange}
                         />
                     )}
                 </main>
@@ -1491,6 +1521,7 @@ function App() {
                         onCopyPath={() => handleCopyPath(menuTab.id)}
                         onCopyFileName={() => handleCopyFileName(menuTab.id)}
                         onDuplicate={() => handleDuplicateFromMenu(menuTab.id)}
+                        onOpenToSide={() => handleToggleSplit(menuTab.id)}
                     />
                 )
             })()}

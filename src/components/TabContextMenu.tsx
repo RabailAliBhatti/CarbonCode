@@ -18,6 +18,7 @@ interface TabContextMenuProps {
     onCopyPath: () => void
     onCopyFileName: () => void
     onDuplicate: () => void
+    onOpenToSide?: () => void
 }
 
 const ITEM_BASE = 'w-full text-left px-3 py-1.5 text-sm text-text-primary hover:bg-editor-highlight transition-colors flex items-center justify-between disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-transparent'
@@ -101,6 +102,9 @@ function TabContextMenu(props: TabContextMenuProps) {
             <div className={SEP} />
 
             <MenuItem label="Duplicate"       onClick={wrap(props.onDuplicate)} />
+            {props.onOpenToSide && (
+                <MenuItem label="Open to the Side" onClick={wrap(props.onOpenToSide)} />
+            )}
         </div>
     )
 }

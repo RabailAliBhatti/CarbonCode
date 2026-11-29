@@ -17,6 +17,8 @@ interface TabBarProps {
     onTabClose: (tabId: string, e: MouseEvent) => void
     onNewTab: () => void
     onContextMenu: (tabId: string, x: number, y: number) => void
+    isSplit?: boolean
+    onToggleSplit?: () => void
 }
 
 export const TabBar: React.FC<TabBarProps> = ({
@@ -25,7 +27,9 @@ export const TabBar: React.FC<TabBarProps> = ({
     onTabClick,
     onTabClose,
     onNewTab,
-    onContextMenu
+    onContextMenu,
+    isSplit = false,
+    onToggleSplit
 }) => {
     return (
         <div className="h-10 flex items-center bg-carbon-surface border-b border-carbon-border px-2 gap-1 overflow-x-auto select-none">
@@ -97,16 +101,33 @@ export const TabBar: React.FC<TabBarProps> = ({
                 })}
             </div>
 
-            {/* Add New Tab Button */}
-            <button
-                onClick={onNewTab}
-                className="p-1.5 rounded-md text-carbon-text-secondary hover:text-carbon-text-primary hover:bg-carbon-elevated transition-all shrink-0"
-                title="New Tab (Ctrl+N)"
-            >
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
-                </svg>
-            </button>
+            {/* Add New Tab & Split View Buttons */}
+            <div className="flex items-center gap-1 shrink-0">
+                <button
+                    onClick={onNewTab}
+                    className="p-1.5 rounded-md text-carbon-text-secondary hover:text-carbon-text-primary hover:bg-carbon-elevated transition-all"
+                    title="New Tab (Ctrl+N)"
+                >
+                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+                    </svg>
+                </button>
+                {onToggleSplit && (
+                    <button
+                        onClick={onToggleSplit}
+                        className={`p-1.5 rounded-md transition-all ${
+                            isSplit
+                                ? 'bg-carbon-accent/20 text-carbon-accent border border-carbon-accent/40'
+                                : 'text-carbon-text-secondary hover:text-carbon-text-primary hover:bg-carbon-elevated'
+                        }`}
+                        title={isSplit ? 'Close Split Editor (Ctrl+\\)' : 'Split Editor Right (Ctrl+\\)'}
+                    >
+                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 4H5a2 2 0 00-2 2v12a2 2 0 002 2h4m0-16v16m0-16h10a2 2 0 012 2v12a2 2 0 01-2 2H9" />
+                        </svg>
+                    </button>
+                )}
+            </div>
         </div>
     )
 }

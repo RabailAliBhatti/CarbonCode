@@ -1,4 +1,4 @@
-import React, { useState, MouseEvent } from 'react'
+import React, { useState, useRef, MouseEvent } from 'react'
 import Editor from './Editor'
 import TabBar, { FileTab } from './TabBar'
 import OutputPanel from './OutputPanel'
@@ -39,7 +39,7 @@ interface CodingScreenProps {
     cursorPosition: { line: number; column: number }
     settings: Settings
     onRun: () => void
-    onSave?: () => void
+    onSave?: (tabId?: string) => void
     onSaveAs?: () => void
     onCloseTab?: () => void
     onOpenSettings?: () => void
@@ -78,6 +78,10 @@ interface CodingScreenProps {
     onUpdateExplorerWidth: (width: number) => void
     onUpdateSetting?: <K extends keyof Settings>(key: K, value: Settings[K]) => void
     onApplyQuickFix?: (action: QuickFixAction) => void
+    splitActiveTabId?: string | null
+    onSplitTabChange?: (tabId: string | null) => void
+    onToggleSplit?: (tabId?: string) => void
+    onSplitCodeChange?: (value: string | undefined) => void
 }
 
 export const CodingScreen: React.FC<CodingScreenProps> = ({
@@ -132,11 +136,18 @@ export const CodingScreen: React.FC<CodingScreenProps> = ({
     onClearOutput,
     onUpdateExplorerWidth,
     onUpdateSetting,
-    onApplyQuickFix
+    onApplyQuickFix,
+    splitActiveTabId = null,
+    onSplitTabChange,
+    onToggleSplit,
+    onSplitCodeChange
 }) => {
     const isBottom = settings.outputPosition === 'bottom'
     const [isMaximized, setIsMaximized] = useState(false)
     const [isDragging, setIsDragging] = useState(false)
+    const [splitRatio, setSplitRatio] = useState(0.5)
+    const splitContainerRef = useRef<HTMLDivElement | null>(null)
+    const splitTab = splitActiveTabId ? tabs.find(t => t.id === splitActiveTabId) || null : null
 
     // Calculate effective panel dimensions considering maximize toggle
     const effectiveHeight = isMaximized ? Math.max(380, window.innerHeight - 220) : (outputHeight || 240)
@@ -236,6 +247,34 @@ export const CodingScreen: React.FC<CodingScreenProps> = ({
         document.addEventListener('mouseup', onMouseUp)
     }
 
+    // Split editor vertical splitter resize handler
+    const handleSplitResizeStart = (e: React.MouseEvent) => {
+        e.preventDefault()
+        setIsDragging(true)
+        document.body.style.cursor = 'col-resize'
+        document.body.style.userSelect = 'none'
+
+        const onMouseMove = (moveEvent: globalThis.MouseEvent) => {
+            const container = splitContainerRef.current
+            if (!container) return
+            const rect = container.getBoundingClientRect()
+            if (rect.width <= 0) return
+            const rawRatio = (moveEvent.clientX - rect.left) / rect.width
+            setSplitRatio(Math.min(0.75, Math.max(0.25, rawRatio)))
+        }
+
+        const onMouseUp = () => {
+            setIsDragging(false)
+            document.body.style.cursor = ''
+            document.body.style.userSelect = ''
+            document.removeEventListener('mousemove', onMouseMove)
+            document.removeEventListener('mouseup', onMouseUp)
+        }
+
+        document.addEventListener('mousemove', onMouseMove)
+        document.addEventListener('mouseup', onMouseUp)
+    }
+
     // Editor Card element
     const editorCard = (
         <div className="flex-1 flex flex-col min-h-0 min-w-0 bg-carbon-surface border border-carbon-border rounded-xl shadow-card overflow-hidden">
@@ -247,44 +286,130 @@ export const CodingScreen: React.FC<CodingScreenProps> = ({
                 onTabClose={onTabClose}
                 onNewTab={onNewTab}
                 onContextMenu={onContextMenu}
+                isSplit={Boolean(splitTab)}
+                onToggleSplit={onToggleSplit ? () => onToggleSplit() : undefined}
             />
 
-            {/* Editor Content Area */}
-            <div className="flex-1 min-h-0 relative">
-                <Editor
-                    value={activeTab?.content || ''}
-                    language={activeLanguage}
-                    activeTabId={activeTabId}
-                    activeTab={activeTab}
-                    onChange={onCodeChange}
-                    onEditorMount={onEditorMount}
-                    fontSize={settings.fontSize}
-                    tabSize={settings.tabSize}
-                    minimap={settings.minimap}
-                    wordWrap={settings.wordWrap}
-                    theme={settings.theme}
-                    onRun={onRun}
-                    onSave={onSave}
-                    onSaveAs={onSaveAs}
-                    onCloseTab={() => {
-                        if (activeTabId) onTabClose(activeTabId, {} as any)
-                    }}
-                    onOpenSettings={onOpenSettings}
-                    onDebugStart={onDebugStart}
-                    onDebugStop={onDebugStop}
-                    onDebugStepOver={onDebugStepOver}
-                    onDebugStepInto={onDebugStepInto}
-                    onDebugStepOut={onDebugStepOut}
-                    onDebugContinue={onDebugContinue}
-                    onToggleBreakpoint={onToggleBreakpoint}
-                    onToggleExplorer={onToggleExplorer}
-                    onToggleSearch={onToggleSearch}
-                    parsedErrors={parsedErrors}
-                    tabs={tabs}
-                    rootPath={rootPath}
-                    onOpenFile={onFileSelect}
-                    formatOnSave={settings.formatOnSave}
-                />
+            {/* Editor Content Area (Single or Split Side-by-Side) */}
+            <div ref={splitContainerRef} className="flex-1 min-h-0 flex relative overflow-hidden">
+                {/* Primary Editor Pane */}
+                <div
+                    className="min-h-0 min-w-0 relative flex flex-col"
+                    style={{ width: splitTab ? `${splitRatio * 100}%` : '100%' }}
+                >
+                    <Editor
+                        value={activeTab?.content || ''}
+                        language={activeLanguage}
+                        activeTabId={activeTabId}
+                        activeTab={activeTab}
+                        onChange={onCodeChange}
+                        onEditorMount={onEditorMount}
+                        fontSize={settings.fontSize}
+                        tabSize={settings.tabSize}
+                        minimap={settings.minimap}
+                        wordWrap={settings.wordWrap}
+                        theme={settings.theme}
+                        onRun={onRun}
+                        onSave={onSave}
+                        onSaveAs={onSaveAs}
+                        onCloseTab={() => {
+                            if (activeTabId) onTabClose(activeTabId, {} as any)
+                        }}
+                        onOpenSettings={onOpenSettings}
+                        onDebugStart={onDebugStart}
+                        onDebugStop={onDebugStop}
+                        onDebugStepOver={onDebugStepOver}
+                        onDebugStepInto={onDebugStepInto}
+                        onDebugStepOut={onDebugStepOut}
+                        onDebugContinue={onDebugContinue}
+                        onToggleBreakpoint={onToggleBreakpoint}
+                        onToggleExplorer={onToggleExplorer}
+                        onToggleSearch={onToggleSearch}
+                        onToggleSplit={onToggleSplit ? () => onToggleSplit() : undefined}
+                        parsedErrors={parsedErrors}
+                        tabs={tabs}
+                        rootPath={rootPath}
+                        onOpenFile={onFileSelect}
+                        formatOnSave={settings.formatOnSave}
+                    />
+                </div>
+
+                {/* Split Pane Divider & Secondary Editor */}
+                {splitTab && (
+                    <>
+                        <div
+                            onMouseDown={handleSplitResizeStart}
+                            className="w-1.5 bg-carbon-border/70 hover:bg-carbon-accent cursor-col-resize transition-colors shrink-0 flex items-center justify-center group"
+                            title="Drag to resize split panes"
+                        >
+                            <div className="w-0.5 h-8 rounded-full bg-carbon-text-muted/40 group-hover:bg-white transition-colors" />
+                        </div>
+
+                        <div
+                            className="min-h-0 min-w-0 flex-1 flex flex-col bg-carbon-bg/20"
+                            style={{ width: `${(1 - splitRatio) * 100}%` }}
+                        >
+                            {/* Secondary Pane Header */}
+                            <div className="h-8 px-2.5 bg-carbon-secondary/60 border-b border-carbon-border flex items-center justify-between gap-2 shrink-0">
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                    <span className="text-[10px] uppercase tracking-wider font-semibold text-carbon-accent shrink-0">
+                                        Split
+                                    </span>
+                                    <select
+                                        value={splitTab.id}
+                                        onChange={(e) => onSplitTabChange?.(e.target.value)}
+                                        className="bg-carbon-surface border border-carbon-border rounded px-2 py-0.5 text-xs font-mono text-carbon-text-primary focus:border-carbon-accent outline-none max-w-[200px] truncate cursor-pointer"
+                                    >
+                                        {tabs.map((t) => (
+                                            <option key={t.id} value={t.id}>
+                                                {t.fileName}{t.isDirty ? ' *' : ''}
+                                            </option>
+                                        ))}
+                                    </select>
+                                    {splitTab.isDirty && (
+                                        <span className="w-1.5 h-1.5 rounded-full bg-carbon-warning shrink-0" title="Unsaved changes" />
+                                    )}
+                                </div>
+                                <button
+                                    onClick={() => onSplitTabChange?.(null)}
+                                    className="p-1 rounded text-carbon-text-muted hover:text-white hover:bg-carbon-elevated transition-colors shrink-0"
+                                    title="Close Split View (Ctrl+\\)"
+                                >
+                                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                                    </svg>
+                                </button>
+                            </div>
+
+                            {/* Secondary Editor */}
+                            <div className="flex-1 min-h-0 relative">
+                                <Editor
+                                    value={splitTab.content}
+                                    language={splitTab.language}
+                                    activeTabId={splitTab.id}
+                                    activeTab={splitTab}
+                                    onChange={onSplitCodeChange || (() => {})}
+                                    fontSize={settings.fontSize}
+                                    tabSize={settings.tabSize}
+                                    minimap={false}
+                                    wordWrap={settings.wordWrap}
+                                    theme={settings.theme}
+                                    onRun={onRun}
+                                    onSave={() => onSave?.(splitTab.id)}
+                                    onSaveAs={onSaveAs}
+                                    onOpenSettings={onOpenSettings}
+                                    onToggleSplit={onToggleSplit ? () => onToggleSplit() : undefined}
+                                    parsedErrors={parsedErrors}
+                                    tabs={tabs}
+                                    rootPath={rootPath}
+                                    onOpenFile={onFileSelect}
+                                    formatOnSave={settings.formatOnSave}
+                                    isSecondaryPane={true}
+                                />
+                            </div>
+                        </div>
+                    </>
+                )}
             </div>
 
             {/* Docked Debug Panel (opened from the rail, or whenever a session is active) */}

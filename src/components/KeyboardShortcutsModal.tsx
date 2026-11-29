@@ -61,6 +61,7 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
             { description: 'Go to Definition', keys: ['F12'] },
             { description: 'Peek References', keys: ['Shift', 'F12'] },
             { description: 'Toggle File Explorer', keys: ['Ctrl', 'B'] },
+            { description: 'Toggle Split Editor (Side-by-Side)', keys: ['Ctrl', '\\'] },
             { description: 'Open Settings', keys: ['Ctrl', ','] },
             { description: 'Open Help & Cheatsheet', keys: ['F1'] }
         ]
