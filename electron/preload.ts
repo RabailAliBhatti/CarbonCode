@@ -51,6 +51,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
         ipcRenderer.invoke('process:start', request),
     writeProcess: (data: string) => ipcRenderer.invoke('process:write', data),
     stopProcess: () => ipcRenderer.invoke('process:stop'),
+    runTestCasesBatch: (request: {
+        language: string
+        code: string
+        filePath?: string | null
+        rootPath?: string | null
+        cppStandard?: string
+        cStandard?: string
+        testCases: Array<{ id: string; name: string; input: string }>
+        timeoutMs?: number
+    }) => ipcRenderer.invoke('tests:run-batch', request),
 
     // Recent folders
     getDefaultProjectsDir: () => ipcRenderer.invoke('path:get-default-projects-dir'),

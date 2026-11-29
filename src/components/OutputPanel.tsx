@@ -4,6 +4,8 @@ import { OutputStyle, DosTheme, ConsoleMode } from '../hooks/useSettings'
 import { ErrorTranslatorCard } from './ErrorTranslatorCard'
 import { translateCompileError } from '../utils/errorTranslator'
 import type { QuickFixAction, TranslatedError } from '../utils/errorTranslator'
+import TestCasesPanel from './TestCasesPanel'
+import type { SupportedLanguage } from '../types/language'
 
 interface CompilationResult {
     success: boolean
@@ -35,8 +37,12 @@ interface OutputPanelProps {
     consoleMode?: ConsoleMode
     onConsoleModeChange?: (mode: ConsoleMode) => void
     activeFileName?: string
+    activeFilePath?: string | null
+    rootPath?: string | null
+    cppStandard?: string
+    cStandard?: string
     onApplyQuickFix?: (action: QuickFixAction) => void
-    activeLanguage?: 'cpp' | 'c' | 'java' | 'python'
+    activeLanguage?: SupportedLanguage
     currentCode?: string
 }
 
@@ -245,11 +251,16 @@ export const OutputPanel: React.FC<OutputPanelProps> = ({
     consoleMode = 'integrated',
     onConsoleModeChange: _onConsoleModeChange,
     activeFileName = 'main.exe',
+    activeFilePath = null,
+    rootPath = null,
+    cppStandard = 'c++17',
+    cStandard = 'c17',
     onApplyQuickFix,
     activeLanguage,
     currentCode
 }) => {
-    const [activeTab, setActiveTab] = useState<'output' | 'errors'>('output')
+    const [activeTab, setActiveTab] = useState<'output' | 'errors' | 'tests'>('output')
+    const [testSummary, setTestSummary] = useState<{ passed: number; total: number } | null>(null)
     const [errorViewMode, setErrorViewMode] = useState<'translated' | 'compact'>('compact')
     const [inputValue, setInputValue] = useState('')
     const [cursorPos, setCursorPos] = useState(0)
@@ -280,9 +291,10 @@ export const OutputPanel: React.FC<OutputPanelProps> = ({
     const theme = DOS_THEMES[dosTheme] || DOS_THEMES.classic
 
     // Translate errors into friendly explanations
+    const translatorLang = activeLanguage === 'plaintext' ? undefined : activeLanguage
     const translatedErrors = useMemo<TranslatedError[]>(() => {
         if (parsedErrors && parsedErrors.length > 0) {
-            return parsedErrors.map(err => translateCompileError(err, currentCode, activeLanguage))
+            return parsedErrors.map(err => translateCompileError(err, currentCode, translatorLang))
         }
         if (result?.error && result.error.trim().length > 0) {
             return [
@@ -295,15 +307,17 @@ export const OutputPanel: React.FC<OutputPanelProps> = ({
                         raw: result.error.trim()
                     },
                     currentCode,
-                    activeLanguage
+                    translatorLang
                 )
             ]
         }
         return []
-    }, [parsedErrors, result?.error, currentCode, activeLanguage, activeFileName])
+    }, [parsedErrors, result?.error, currentCode, translatorLang, activeFileName])
 
-    // Auto-switch to errors tab if there are errors and no output
-    const effectiveTab = hasErrors && !hasOutput && !isRunning ? 'errors' : activeTab
+    // Auto-switch to errors tab if there are errors and no output (unless user explicitly opened Test Cases)
+    const effectiveTab = activeTab === 'tests'
+        ? 'tests'
+        : (hasErrors && !hasOutput && !isRunning ? 'errors' : activeTab)
 
     // Reset DOS acknowledged state when running changes
     useEffect(() => {
@@ -441,6 +455,32 @@ export const OutputPanel: React.FC<OutputPanelProps> = ({
                         {hasErrors && (
                             <span className="px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-carbon-error/20 text-carbon-error border border-carbon-error/30 shrink-0">
                                 {translatedErrors.length || '!'}
+                            </span>
+                        )}
+                    </button>
+
+                    {/* Automated Test Cases Tab */}
+                    <button
+                        onClick={() => setActiveTab('tests')}
+                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all shrink-0 ${
+                            effectiveTab === 'tests'
+                                ? 'bg-carbon-elevated text-carbon-text-primary border border-carbon-border shadow-xs'
+                                : 'text-carbon-text-secondary hover:text-carbon-text-primary hover:bg-carbon-elevated/50'
+                        }`}
+                    >
+                        <svg className="w-3.5 h-3.5 text-emerald-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                        </svg>
+                        <span>Test Cases</span>
+                        {testSummary && (
+                            <span
+                                className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold shrink-0 ${
+                                    testSummary.passed === testSummary.total
+                                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                                        : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                                }`}
+                            >
+                                {testSummary.passed}/{testSummary.total}
                             </span>
                         )}
                     </button>
@@ -683,7 +723,21 @@ export const OutputPanel: React.FC<OutputPanelProps> = ({
                 </div>
             )}
 
-            {/* Interactive Output Stream Area */}
+            {/* Test Cases Runner View OR Interactive Output Stream Area */}
+            {effectiveTab === 'tests' ? (
+                <div className="flex-1 min-h-0 overflow-hidden">
+                    <TestCasesPanel
+                        language={activeLanguage || 'cpp'}
+                        code={currentCode || ''}
+                        filePath={activeFilePath}
+                        rootPath={rootPath}
+                        fileName={activeFileName}
+                        cppStandard={cppStandard}
+                        cStandard={cStandard}
+                        onSummaryChange={setTestSummary}
+                    />
+                </div>
+            ) : (
             <div
                 ref={outputRef}
                 onClick={handleTerminalClick}
@@ -946,6 +1000,7 @@ export const OutputPanel: React.FC<OutputPanelProps> = ({
                     </div>
                 )}
             </div>
+            )}
         </div>
     )
 }

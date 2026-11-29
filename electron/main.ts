@@ -3,7 +3,7 @@ import { join, dirname, basename } from 'path'
 import { readFileSync, writeFileSync, readdirSync, statSync, watch, existsSync, mkdirSync, type FSWatcher } from 'fs'
 import { randomUUID } from 'crypto'
 import os from 'os'
-import { detectCompiler, detectJavaRuntime, detectPython, compileCode, compileCCode, compileJavaCode, startInteractiveProcess, startJavaProcess, startPythonProcess, startExternalConsoleProcess, writeToProcess, killProcess, setCustomCompilerPath, setCustomJavaPath, setCustomPythonPath, getCompilerInfo, getPythonInfo, RuntimeInfo, RunRequest } from './compiler'
+import { detectCompiler, detectJavaRuntime, detectPython, compileCode, compileCCode, compileJavaCode, startInteractiveProcess, startJavaProcess, startPythonProcess, startExternalConsoleProcess, writeToProcess, killProcess, setCustomCompilerPath, setCustomJavaPath, setCustomPythonPath, getCompilerInfo, getPythonInfo, runTestCasesBatch, TestCaseRunRequest, RuntimeInfo, RunRequest } from './compiler'
 import { getDebugger, DebugState } from './debugger'
 import * as analytics from './analytics'
 import { initUpdater } from './updater'
@@ -1030,6 +1030,11 @@ ipcMain.handle('process:start', async (_, requestOrCode: RunRequest | string, le
         success: true,
         compileTime: compileResult.compileTime
     }
+})
+
+// Run automated test cases batch
+ipcMain.handle('tests:run-batch', async (_, request: TestCaseRunRequest) => {
+    return runTestCasesBatch(request)
 })
 
 // Write to process stdin

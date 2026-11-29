@@ -52,6 +52,28 @@ declare global {
             }) => Promise<{ success: boolean; error?: string; compileTime?: number }>
             writeProcess: (data: string) => Promise<void>
             stopProcess: () => Promise<void>
+            runTestCasesBatch?: (request: {
+                language: 'c' | 'cpp' | 'java' | 'python' | 'plaintext'
+                code: string
+                filePath?: string | null
+                rootPath?: string | null
+                cppStandard?: string
+                cStandard?: string
+                testCases: Array<{ id: string; name: string; input: string }>
+                timeoutMs?: number
+            }) => Promise<{
+                compileSuccess: boolean
+                compileError?: string
+                compileTimeMs?: number
+                results: Array<{
+                    id: string
+                    stdout: string
+                    stderr: string
+                    exitCode: number | null
+                    timedOut: boolean
+                    executionTimeMs: number
+                }>
+            }>
             getDefaultProjectsDir?: () => Promise<string>
             getRecentFolders: () => Promise<string[]>
             addRecentFolder: (folderPath: string) => Promise<string[]>

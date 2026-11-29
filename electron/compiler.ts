@@ -1255,3 +1255,209 @@ function runCompilationProcess(
         })
     })
 }
+
+export interface TestCaseRunInput {
+    id: string
+    name: string
+    input: string
+}
+
+export interface TestCaseRunRequest {
+    language: SupportedLanguage
+    code: string
+    filePath?: string | null
+    rootPath?: string | null
+    cppStandard?: string
+    cStandard?: string
+    testCases: TestCaseRunInput[]
+    timeoutMs?: number
+}
+
+export interface TestCaseRawResult {
+    id: string
+    stdout: string
+    stderr: string
+    exitCode: number | null
+    timedOut: boolean
+    executionTimeMs: number
+}
+
+export interface TestBatchResponse {
+    compileSuccess: boolean
+    compileError?: string
+    compileTimeMs?: number
+    results: TestCaseRawResult[]
+}
+
+const MAX_TEST_CAPTURE_BYTES = 512 * 1024
+
+function runSingleTestProcess(
+    id: string,
+    cmd: string,
+    args: string[],
+    cwd: string,
+    stdinInput: string,
+    timeoutMs: number,
+    env?: NodeJS.ProcessEnv
+): Promise<TestCaseRawResult> {
+    return new Promise((resolve) => {
+        const start = Date.now()
+        let stdout = ''
+        let stderr = ''
+        let timedOut = false
+        let resolved = false
+
+        const proc = spawn(cmd, args, {
+            cwd,
+            shell: false,
+            windowsHide: true,
+            ...(env ? { env } : {})
+        })
+
+        const killTree = () => {
+            try {
+                if (process.platform === 'win32' && proc.pid) {
+                    spawn('taskkill', ['/F', '/T', '/PID', String(proc.pid)], {
+                        stdio: 'ignore',
+                        detached: true,
+                        windowsHide: true
+                    }).unref()
+                } else {
+                    proc.kill('SIGKILL')
+                }
+            } catch {
+                try { proc.kill('SIGKILL') } catch { }
+            }
+        }
+
+        const timer = setTimeout(() => {
+            timedOut = true
+            killTree()
+        }, timeoutMs)
+
+        proc.stdout?.on('data', (chunk: Buffer) => {
+            if (stdout.length < MAX_TEST_CAPTURE_BYTES) {
+                stdout += chunk.toString('utf-8')
+            } else if (!timedOut) {
+                timedOut = true
+                stderr += '\n[Output truncated: exceeded 512KB limit]'
+                killTree()
+            }
+        })
+
+        proc.stderr?.on('data', (chunk: Buffer) => {
+            if (stderr.length < MAX_TEST_CAPTURE_BYTES) {
+                stderr += chunk.toString('utf-8')
+            }
+        })
+
+        try {
+            if (proc.stdin) {
+                if (stdinInput.length > 0) {
+                    proc.stdin.write(stdinInput.endsWith('\n') ? stdinInput : `${stdinInput}\n`)
+                }
+                proc.stdin.end()
+            }
+        } catch { }
+
+        const finish = (code: number | null) => {
+            if (resolved) return
+            resolved = true
+            clearTimeout(timer)
+            resolve({
+                id,
+                stdout,
+                stderr,
+                exitCode: code,
+                timedOut,
+                executionTimeMs: Date.now() - start
+            })
+        }
+
+        proc.on('close', (code) => finish(code))
+        proc.on('error', (err) => {
+            stderr += err.message
+            finish(1)
+        })
+    })
+}
+
+/**
+ * Compile once (for C/C++/Java) and run all automated test cases sequentially with stdin + timeout protection.
+ */
+export async function runTestCasesBatch(request: TestCaseRunRequest): Promise<TestBatchResponse> {
+    const timeoutMs = request.timeoutMs ?? 5000
+    let tempDirToCleanup: string | undefined
+    let cmd = ''
+    let args: string[] = []
+    let cwd = ''
+    let env: NodeJS.ProcessEnv | undefined
+    let compileTimeMs = 0
+
+    try {
+        if (request.language === 'cpp') {
+            const comp = await compileCode(request.code, request.cppStandard || 'c++17', request.filePath, request.rootPath)
+            compileTimeMs = comp.compileTime || 0
+            if (!comp.success || !comp.executablePath) {
+                return { compileSuccess: false, compileError: comp.error || 'Compilation failed', compileTimeMs, results: [] }
+            }
+            tempDirToCleanup = comp.tempDir
+            cmd = comp.executablePath
+            cwd = request.filePath ? dirname(request.filePath) : comp.tempDir!
+            env = isBundledCompiler ? getBundledMingwEnv() : undefined
+        } else if (request.language === 'c') {
+            const comp = await compileCCode(request.code, request.cStandard || 'c17', request.filePath, request.rootPath)
+            compileTimeMs = comp.compileTime || 0
+            if (!comp.success || !comp.executablePath) {
+                return { compileSuccess: false, compileError: comp.error || 'Compilation failed', compileTimeMs, results: [] }
+            }
+            tempDirToCleanup = comp.tempDir
+            cmd = comp.executablePath
+            cwd = request.filePath ? dirname(request.filePath) : comp.tempDir!
+            env = isBundledCompiler ? getBundledMingwEnv() : undefined
+        } else if (request.language === 'java') {
+            const comp = await compileJavaCode(request.code, request.filePath, request.rootPath)
+            compileTimeMs = comp.compileTime || 0
+            if (!comp.success || !comp.tempDir) {
+                return { compileSuccess: false, compileError: comp.error || 'Java compilation failed', compileTimeMs, results: [] }
+            }
+            tempDirToCleanup = comp.tempDir
+            cmd = detectedJavaRuntimePath || 'java'
+            cwd = request.filePath ? dirname(request.filePath) : comp.tempDir
+            const cpSep = process.platform === 'win32' ? ';' : ':'
+            const classpath = comp.tempDir === cwd ? comp.tempDir : `${comp.tempDir}${cpSep}${cwd}`
+            args = ['-cp', classpath, comp.mainClass || 'Main']
+        } else if (request.language === 'python') {
+            const pyInfo = await detectPython()
+            if (!pyInfo.compilerPath) {
+                return { compileSuccess: false, compileError: 'Python interpreter not found. Configure Python in Settings.', results: [] }
+            }
+            tempDirToCleanup = join(tmpdir(), `carboncode-pytests-${randomUUID()}`)
+            mkdirSync(tempDirToCleanup, { recursive: true })
+            const scriptPath = join(tempDirToCleanup, 'main.py')
+            writeFileSync(scriptPath, request.code, 'utf-8')
+            cmd = pyInfo.compilerPath
+            args = ['-u', scriptPath]
+            cwd = request.filePath ? dirname(request.filePath) : tempDirToCleanup
+            env = { ...process.env, PYTHONIOENCODING: 'utf-8' }
+        } else {
+            return { compileSuccess: false, compileError: `Unsupported language for test runner: ${request.language}`, results: [] }
+        }
+
+        const results: TestCaseRawResult[] = []
+        for (const tc of request.testCases) {
+            const res = await runSingleTestProcess(tc.id, cmd, args, cwd, tc.input, timeoutMs, env)
+            results.push(res)
+        }
+
+        return {
+            compileSuccess: true,
+            compileTimeMs,
+            results
+        }
+    } finally {
+        if (tempDirToCleanup) {
+            setTimeout(() => cleanupDir(tempDirToCleanup!), 350)
+        }
+    }
+}

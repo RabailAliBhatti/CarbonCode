@@ -361,8 +361,12 @@ export const CodingScreen: React.FC<CodingScreenProps> = ({
             consoleMode={settings.consoleMode || 'integrated'}
             onConsoleModeChange={(mode) => onUpdateSetting?.('consoleMode', mode)}
             activeFileName={activeTab?.filePath ? activeTab.filePath.split(/[/\\]/).pop() : (activeTab?.fileName || 'main.exe')}
+            activeFilePath={activeTab?.filePath}
+            rootPath={rootPath}
+            cppStandard={settings.cppStandard}
+            cStandard={settings.cStandard}
             onApplyQuickFix={onApplyQuickFix}
-            activeLanguage={activeLanguage as any}
+            activeLanguage={activeLanguage}
             currentCode={activeTab?.content}
         />
     )
