@@ -135,6 +135,33 @@ export function setCustomJavaPath(javaPath: string): void {
     }
 }
 
+export function hydrateJavaRuntimeCache(cached: {
+    compilerPath: string
+    runtimePath: string
+    source: 'custom' | 'bundled' | 'system'
+    version?: string
+}): boolean {
+    if (!cached.compilerPath || !cached.runtimePath) return false
+    if (!existsSync(cached.compilerPath) || !existsSync(cached.runtimePath)) return false
+    detectedJavaCompilerPath = cached.compilerPath
+    detectedJavaRuntimePath = cached.runtimePath
+    javaSource = cached.source
+    javaVersion = cached.version
+    return true
+}
+
+export function hydratePythonRuntimeCache(cached: {
+    runtimePath: string
+    source: 'custom' | 'system'
+    version?: string
+}): boolean {
+    if (!cached.runtimePath || !existsSync(cached.runtimePath)) return false
+    detectedPythonPath = cached.runtimePath
+    pythonSource = cached.source
+    pythonVersion = cached.version
+    return true
+}
+
 function normalizeJavaToolPath(basePath: string, tool: 'java' | 'javac') {
     const exe = process.platform === 'win32' ? `${tool}.exe` : tool
     return basePath.toLowerCase().endsWith(exe.toLowerCase()) ? basePath : join(basePath, 'bin', exe)

@@ -1,20 +1,10 @@
-import { useState, useEffect, useCallback, useRef, useMemo, MouseEvent } from 'react'
+import { useState, useEffect, useCallback, useRef, useMemo, MouseEvent, lazy, Suspense } from 'react'
 import type { editor } from 'monaco-editor'
 import Toolbar from './components/Toolbar'
 import StatusBar from './components/StatusBar'
 import WelcomeScreen from './components/WelcomeScreen'
 import TabContextMenu from './components/TabContextMenu'
-import FindReplace from './components/FindReplace'
-import SearchPanel from './components/SearchPanel'
-import SettingsModal from './components/SettingsModal'
-import AnalyticsConsentDialog from './components/AnalyticsConsentDialog'
-import NewFileDialog from './components/NewFileDialog'
-import { NewProjectModal } from './components/NewProjectModal'
 import NavigationRail, { NavItem } from './components/NavigationRail'
-import CodingScreen from './components/CodingScreen'
-import KeyboardShortcutsModal from './components/KeyboardShortcutsModal'
-import CodeImageModal from './components/CodeImageModal'
-import LabReportModal from './components/LabReportModal'
 import UpdateNotificationToast from './components/UpdateNotificationToast'
 import { useFileManager } from './hooks/useFileManager'
 import { SupportedLanguage, getLanguageFromFileName } from './types/language'
@@ -26,6 +16,19 @@ import type { QuickFixAction } from './utils/errorTranslator'
 import { loadProjectSettings } from './utils/loadProjectSettings'
 import { addRecentFile } from './utils/recentFiles'
 import { formatDocument } from './utils/codeFormatter'
+
+const CodingScreen = lazy(() => import('./components/CodingScreen'))
+const FindReplace = lazy(() => import('./components/FindReplace'))
+const SearchPanel = lazy(() => import('./components/SearchPanel'))
+const SettingsModal = lazy(() => import('./components/SettingsModal'))
+const AnalyticsConsentDialog = lazy(() => import('./components/AnalyticsConsentDialog'))
+const NewFileDialog = lazy(() => import('./components/NewFileDialog'))
+const NewProjectModal = lazy(() =>
+    import('./components/NewProjectModal').then((m) => ({ default: m.NewProjectModal }))
+)
+const KeyboardShortcutsModal = lazy(() => import('./components/KeyboardShortcutsModal'))
+const CodeImageModal = lazy(() => import('./components/CodeImageModal'))
+const LabReportModal = lazy(() => import('./components/LabReportModal'))
 
 interface DebugState {
     status: 'idle' | 'running' | 'stopped' | 'exited'
@@ -332,31 +335,76 @@ function App() {
     // Check for compiler and fetch author name on mount concurrently
     useEffect(() => {
         if (!window.electronAPI) return
+        let cancelled = false
+        let deferredTimer: number | undefined
+
         const initStartupData = async () => {
             setIsDetecting(true)
+            let detectedCompiler: string | null = null
             try {
-                const [compiler, javaRuntime, pythonRuntime, name] = await Promise.all([
+                const [compiler, name] = await Promise.all([
                     window.electronAPI.detectCompiler(settings.compilerPath || undefined),
-                    window.electronAPI.detectJavaRuntime(settings.javaHome || undefined, settings.javaCompilerPath || undefined),
-                    window.electronAPI.detectPythonRuntime(settings.pythonPath || undefined),
                     window.electronAPI.getAuthorName()
                 ])
+                if (cancelled) return
+                detectedCompiler = compiler
                 setCompilerInfo(compiler)
-                setJavaRuntimeInfo(javaRuntime)
-                setPythonRuntimeInfo(pythonRuntime)
                 setAuthorName(name)
-                window.electronAPI?.trackEvent?.('toolchain_detected', {
-                    cpp_available: !!compiler ? 'yes' : 'no',
-                    cpp_source: compiler ? (compiler.includes('mingw') ? 'bundled_mingw' : 'custom_or_system') : 'none',
-                    java_available: !!javaRuntime?.compilerPath ? 'yes' : 'no',
-                    python_available: !!pythonRuntime?.runtimePath ? 'yes' : 'no'
-                })
             } finally {
-                setIsDetecting(false)
+                if (!cancelled) {
+                    setIsDetecting(false)
+                }
+            }
+
+            // Defer non-C/C++ runtime probing so welcome screen paints without blocking on javac/python subprocesses
+            deferredTimer = window.setTimeout(async () => {
+                if (cancelled || !window.electronAPI) return
+                try {
+                    const [javaRuntime, pythonRuntime] = await Promise.all([
+                        window.electronAPI.detectJavaRuntime(settings.javaHome || undefined, settings.javaCompilerPath || undefined),
+                        window.electronAPI.detectPythonRuntime(settings.pythonPath || undefined)
+                    ])
+                    if (cancelled) return
+                    setJavaRuntimeInfo(javaRuntime)
+                    setPythonRuntimeInfo(pythonRuntime)
+                    window.electronAPI?.trackEvent?.('toolchain_detected', {
+                        cpp_available: !!detectedCompiler ? 'yes' : 'no',
+                        cpp_source: detectedCompiler ? (detectedCompiler.includes('mingw') ? 'bundled_mingw' : 'custom_or_system') : 'none',
+                        java_available: !!javaRuntime?.compilerPath ? 'yes' : 'no',
+                        python_available: !!pythonRuntime?.runtimePath ? 'yes' : 'no'
+                    })
+                } catch {
+                    // Ignore secondary runtime detection errors during startup
+                }
+            }, 150)
+        }
+
+        void initStartupData()
+        return () => {
+            cancelled = true
+            if (deferredTimer !== undefined) {
+                window.clearTimeout(deferredTimer)
             }
         }
-        initStartupData()
     }, [settings.compilerPath, settings.javaHome, settings.javaCompilerPath, settings.pythonPath])
+
+    // Silently pre-warm heavy editor & project wizard chunks after first paint
+    useEffect(() => {
+        const prewarm = () => {
+            void import('./components/CodingScreen')
+            void import('./components/NewProjectModal')
+        }
+        const win = window as Window & {
+            requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number
+            cancelIdleCallback?: (id: number) => void
+        }
+        if (typeof win.requestIdleCallback === 'function') {
+            const idleId = win.requestIdleCallback(prewarm, { timeout: 1200 })
+            return () => win.cancelIdleCallback?.(idleId)
+        }
+        const timerId = window.setTimeout(prewarm, 700)
+        return () => window.clearTimeout(timerId)
+    }, [])
 
     // Update dirty state in main process
     useEffect(() => {
@@ -1365,21 +1413,25 @@ function App() {
                 <main className="flex-1 flex min-h-0 min-w-0 relative overflow-hidden">
                     {/* Find & Replace Overlay */}
                     {showFind && currentView === 'editor' && (
-                        <FindReplace
-                            editor={editorInstance}
-                            isVisible={showFind}
-                            onClose={() => setShowFind(false)}
-                        />
+                        <Suspense fallback={null}>
+                            <FindReplace
+                                editor={editorInstance}
+                                isVisible={showFind}
+                                onClose={() => setShowFind(false)}
+                            />
+                        </Suspense>
                     )}
 
                     {/* Search in Files Overlay */}
                     {showSearch && currentView === 'editor' && (
-                        <SearchPanel
-                            rootPath={rootPath}
-                            onResultClick={handleLocationClick}
-                            onClose={() => setShowSearch(false)}
-                            onOpenFolder={handleOpenFolder}
-                        />
+                        <Suspense fallback={null}>
+                            <SearchPanel
+                                rootPath={rootPath}
+                                onResultClick={handleLocationClick}
+                                onClose={() => setShowSearch(false)}
+                                onOpenFolder={handleOpenFolder}
+                            />
+                        </Suspense>
                     )}
 
                     {/* View Switcher: Dashboard or CodingScreen */}
@@ -1401,81 +1453,87 @@ function App() {
                             onNewProject={handleNewProject}
                         />
                     ) : (
-                        <CodingScreen
-                            tabs={tabs}
-                            activeTabId={activeTabId}
-                            activeTab={activeTab}
-                            onTabClick={switchToTab}
-                            onTabClose={handleTabClose}
-                            onNewTab={handleNewFile}
-                            onContextMenu={handleTabContextMenu}
-                            activeLanguage={activeLanguage}
-                            onCodeChange={handleCodeChange}
-                            onEditorMount={(editor) => {
-                                editorRef.current = editor
-                                setEditorInstance(editor)
-                                editor.onDidChangeCursorPosition((e: any) => {
-                                    setCursorPosition({
-                                        line: e.position.lineNumber,
-                                        column: e.position.column
+                        <Suspense fallback={
+                            <div className="flex-1 flex items-center justify-center bg-carbon-bg text-carbon-text-secondary text-sm">
+                                Loading workspace...
+                            </div>
+                        }>
+                            <CodingScreen
+                                tabs={tabs}
+                                activeTabId={activeTabId}
+                                activeTab={activeTab}
+                                onTabClick={switchToTab}
+                                onTabClose={handleTabClose}
+                                onNewTab={handleNewFile}
+                                onContextMenu={handleTabContextMenu}
+                                activeLanguage={activeLanguage}
+                                onCodeChange={handleCodeChange}
+                                onEditorMount={(editor) => {
+                                    editorRef.current = editor
+                                    setEditorInstance(editor)
+                                    editor.onDidChangeCursorPosition((e: any) => {
+                                        setCursorPosition({
+                                            line: e.position.lineNumber,
+                                            column: e.position.column
+                                        })
                                     })
-                                })
-                            }}
-                            cursorPosition={cursorPosition}
-                            settings={settings}
-                            onRun={handleRun}
-                            onSave={(tabId?: string) => handleSave(tabId)}
-                            onSaveAs={() => handleSaveAs()}
-                            onCloseTab={() => {
-                                if (activeTabId) closeWithPrompt(activeTabId)
-                            }}
-                            onOpenSettings={() => setShowSettings(true)}
-                            parsedErrors={parsedErrors}
-                            showExplorer={showExplorer}
-                            onToggleExplorer={() => setShowExplorer(prev => !prev)}
-                            rootPath={rootPath}
-                            onOpenFolder={handleOpenFolder}
-                            onFileSelect={handleOpenFileByPath}
-                            onToggleTheme={() => updateSetting('theme', settings.theme === 'dark' ? 'light' : 'dark')}
-                            debugState={debugState}
-                            showDebugPanel={showDebugPanel}
-                            onCloseDebugPanel={() => setShowDebugPanel(false)}
-                            breakpointCount={breakpoints.length}
-                            javaDebugUnsupported={javaDebugUnsupported}
-                            onDebugStart={handleDebugStart}
-                            onDebugStop={handleDebugStop}
-                            onDebugStepOver={handleDebugStepOver}
-                            onDebugStepInto={handleDebugStepInto}
-                            onDebugStepOut={handleDebugStepOut}
-                            onDebugContinue={handleDebugContinue}
-                            onToggleBreakpoint={handleToggleBreakpoint}
-                            onToggleSearch={() => setShowSearch(prev => !prev)}
-                            compilationResult={compilationResult}
-                            isCompiling={isCompiling}
-                            isRunning={isRunning}
-                            onInput={handleInput}
-                            onStop={handleStop}
-                            onErrorClick={handleLocationClick}
-                            outputWidth={settings.outputWidth || outputWidth}
-                            onOutputWidthChange={(w) => {
-                                setOutputWidth(w)
-                                updateSetting('outputWidth', w)
-                            }}
-                            outputHeight={settings.outputHeight || outputHeight}
-                            onOutputHeightChange={(h) => {
-                                setOutputHeight(h)
-                                updateSetting('outputHeight', h)
-                            }}
-                            onToggleOutputPosition={() => updateSetting('outputPosition', settings.outputPosition === 'bottom' ? 'right' : 'bottom')}
-                            onClearOutput={() => setCompilationResult(null)}
-                            onUpdateExplorerWidth={(w) => updateSetting('explorerWidth', w)}
-                            onUpdateSetting={handleUpdateSetting}
-                            onApplyQuickFix={handleApplyQuickFix}
-                            splitActiveTabId={splitActiveTabId}
-                            onSplitTabChange={setSplitActiveTabId}
-                            onToggleSplit={handleToggleSplit}
-                            onSplitCodeChange={handleSplitCodeChange}
-                        />
+                                }}
+                                cursorPosition={cursorPosition}
+                                settings={settings}
+                                onRun={handleRun}
+                                onSave={(tabId?: string) => handleSave(tabId)}
+                                onSaveAs={() => handleSaveAs()}
+                                onCloseTab={() => {
+                                    if (activeTabId) closeWithPrompt(activeTabId)
+                                }}
+                                onOpenSettings={() => setShowSettings(true)}
+                                parsedErrors={parsedErrors}
+                                showExplorer={showExplorer}
+                                onToggleExplorer={() => setShowExplorer(prev => !prev)}
+                                rootPath={rootPath}
+                                onOpenFolder={handleOpenFolder}
+                                onFileSelect={handleOpenFileByPath}
+                                onToggleTheme={() => updateSetting('theme', settings.theme === 'dark' ? 'light' : 'dark')}
+                                debugState={debugState}
+                                showDebugPanel={showDebugPanel}
+                                onCloseDebugPanel={() => setShowDebugPanel(false)}
+                                breakpointCount={breakpoints.length}
+                                javaDebugUnsupported={javaDebugUnsupported}
+                                onDebugStart={handleDebugStart}
+                                onDebugStop={handleDebugStop}
+                                onDebugStepOver={handleDebugStepOver}
+                                onDebugStepInto={handleDebugStepInto}
+                                onDebugStepOut={handleDebugStepOut}
+                                onDebugContinue={handleDebugContinue}
+                                onToggleBreakpoint={handleToggleBreakpoint}
+                                onToggleSearch={() => setShowSearch(prev => !prev)}
+                                compilationResult={compilationResult}
+                                isCompiling={isCompiling}
+                                isRunning={isRunning}
+                                onInput={handleInput}
+                                onStop={handleStop}
+                                onErrorClick={handleLocationClick}
+                                outputWidth={settings.outputWidth || outputWidth}
+                                onOutputWidthChange={(w) => {
+                                    setOutputWidth(w)
+                                    updateSetting('outputWidth', w)
+                                }}
+                                outputHeight={settings.outputHeight || outputHeight}
+                                onOutputHeightChange={(h) => {
+                                    setOutputHeight(h)
+                                    updateSetting('outputHeight', h)
+                                }}
+                                onToggleOutputPosition={() => updateSetting('outputPosition', settings.outputPosition === 'bottom' ? 'right' : 'bottom')}
+                                onClearOutput={() => setCompilationResult(null)}
+                                onUpdateExplorerWidth={(w) => updateSetting('explorerWidth', w)}
+                                onUpdateSetting={handleUpdateSetting}
+                                onApplyQuickFix={handleApplyQuickFix}
+                                splitActiveTabId={splitActiveTabId}
+                                onSplitTabChange={setSplitActiveTabId}
+                                onToggleSplit={handleToggleSplit}
+                                onSplitCodeChange={handleSplitCodeChange}
+                            />
+                        </Suspense>
                     )}
                 </main>
             </div>
@@ -1524,71 +1582,99 @@ function App() {
             })()}
 
             {/* Settings Modal */}
-            <SettingsModal
-                isVisible={showSettings}
-                onClose={() => setShowSettings(false)}
-                settings={settings}
-                onUpdateSetting={handleUpdateSetting}
-            />
+            {showSettings && (
+                <Suspense fallback={null}>
+                    <SettingsModal
+                        isVisible={showSettings}
+                        onClose={() => setShowSettings(false)}
+                        settings={settings}
+                        onUpdateSetting={handleUpdateSetting}
+                    />
+                </Suspense>
+            )}
 
             {/* Analytics Consent Dialog */}
-            <AnalyticsConsentDialog
-                isOpen={showAnalyticsConsent}
-                onConsent={(consent) => {
-                    updateSetting('analyticsConsent', consent)
-                    window.electronAPI?.setAnalyticsConsent?.(consent)
-                    setShowAnalyticsConsent(false)
-                }}
-            />
+            {showAnalyticsConsent && (
+                <Suspense fallback={null}>
+                    <AnalyticsConsentDialog
+                        isOpen={showAnalyticsConsent}
+                        onConsent={(consent) => {
+                            updateSetting('analyticsConsent', consent)
+                            window.electronAPI?.setAnalyticsConsent?.(consent)
+                            setShowAnalyticsConsent(false)
+                        }}
+                    />
+                </Suspense>
+            )}
 
             {/* New Project Wizard Modal */}
-            <NewProjectModal
-                isOpen={showNewProjectModal}
-                onClose={() => setShowNewProjectModal(false)}
-                onProjectCreated={handleProjectCreated}
-                initialTemplateId={newProjectTemplateId}
-            />
+            {showNewProjectModal && (
+                <Suspense fallback={null}>
+                    <NewProjectModal
+                        isOpen={showNewProjectModal}
+                        onClose={() => setShowNewProjectModal(false)}
+                        onProjectCreated={handleProjectCreated}
+                        initialTemplateId={newProjectTemplateId}
+                    />
+                </Suspense>
+            )}
 
             {/* New File Dialog */}
-            <NewFileDialog
-                isOpen={showNewFileDialog}
-                onSelect={handleNewFileSelect}
-                onCancel={() => setShowNewFileDialog(false)}
-            />
+            {showNewFileDialog && (
+                <Suspense fallback={null}>
+                    <NewFileDialog
+                        isOpen={showNewFileDialog}
+                        onSelect={handleNewFileSelect}
+                        onCancel={() => setShowNewFileDialog(false)}
+                    />
+                </Suspense>
+            )}
 
             {/* Keyboard Shortcuts Modal */}
-            <KeyboardShortcutsModal
-                isOpen={showShortcutsModal}
-                onClose={() => setShowShortcutsModal(false)}
-            />
+            {showShortcutsModal && (
+                <Suspense fallback={null}>
+                    <KeyboardShortcutsModal
+                        isOpen={showShortcutsModal}
+                        onClose={() => setShowShortcutsModal(false)}
+                    />
+                </Suspense>
+            )}
 
             {/* 1-Click Carbon-Style Code Image Exporter */}
-            <CodeImageModal
-                isOpen={showCodeImageModal}
-                onClose={() => setShowCodeImageModal(false)}
-                initialCode={(() => {
-                    if (editorInstance) {
-                        const selection = editorInstance.getSelection()
-                        if (selection && !selection.isEmpty()) {
-                            const selected = editorInstance.getModel()?.getValueInRange(selection)
-                            if (selected && selected.trim().length > 0) return selected
-                        }
-                    }
-                    return activeTab?.content || '// No code to export'
-                })()}
-                fileName={activeTab?.fileName || 'Untitled.cpp'}
-                filePath={activeTab?.filePath}
-                language={activeTab?.language || 'cpp'}
-            />
+            {showCodeImageModal && (
+                <Suspense fallback={null}>
+                    <CodeImageModal
+                        isOpen={showCodeImageModal}
+                        onClose={() => setShowCodeImageModal(false)}
+                        initialCode={(() => {
+                            if (editorInstance) {
+                                const selection = editorInstance.getSelection()
+                                if (selection && !selection.isEmpty()) {
+                                    const selected = editorInstance.getModel()?.getValueInRange(selection)
+                                    if (selected && selected.trim().length > 0) return selected
+                                }
+                            }
+                            return activeTab?.content || '// No code to export'
+                        })()}
+                        fileName={activeTab?.fileName || 'Untitled.cpp'}
+                        filePath={activeTab?.filePath}
+                        language={activeTab?.language || 'cpp'}
+                    />
+                </Suspense>
+            )}
 
             {/* 1-Click Lab Submission PDF Exporter */}
-            <LabReportModal
-                isOpen={showLabReportModal}
-                onClose={() => setShowLabReportModal(false)}
-                tabs={tabs}
-                activeTabId={activeTabId}
-                compilationResult={compilationResult}
-            />
+            {showLabReportModal && (
+                <Suspense fallback={null}>
+                    <LabReportModal
+                        isOpen={showLabReportModal}
+                        onClose={() => setShowLabReportModal(false)}
+                        tabs={tabs}
+                        activeTabId={activeTabId}
+                        compilationResult={compilationResult}
+                    />
+                </Suspense>
+            )}
 
             {/* In-App Background Update Notification */}
             <UpdateNotificationToast

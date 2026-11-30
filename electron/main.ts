@@ -1,9 +1,9 @@
 import { app, BrowserWindow, Menu, ipcMain, dialog, globalShortcut, shell } from 'electron'
-import { join, dirname, basename } from 'path'
+import { join, dirname, basename, isAbsolute } from 'path'
 import { readFileSync, writeFileSync, readdirSync, statSync, watch, existsSync, mkdirSync, type FSWatcher } from 'fs'
 import { randomUUID } from 'crypto'
 import os from 'os'
-import { detectCompiler, detectJavaRuntime, detectPython, compileCode, compileCCode, compileJavaCode, startInteractiveProcess, startJavaProcess, startPythonProcess, startExternalConsoleProcess, writeToProcess, killProcess, setCustomCompilerPath, setCustomJavaPath, setCustomPythonPath, getCompilerInfo, getPythonInfo, runTestCasesBatch, TestCaseRunRequest, RuntimeInfo, RunRequest } from './compiler'
+import { detectCompiler, detectJavaRuntime, detectPython, compileCode, compileCCode, compileJavaCode, startInteractiveProcess, startJavaProcess, startPythonProcess, startExternalConsoleProcess, writeToProcess, killProcess, setCustomCompilerPath, setCustomJavaPath, setCustomPythonPath, hydrateJavaRuntimeCache, hydratePythonRuntimeCache, getCompilerInfo, getPythonInfo, runTestCasesBatch, TestCaseRunRequest, RuntimeInfo, RunRequest } from './compiler'
 import { getDebugger, DebugState } from './debugger'
 import { runCppcheckAnalysis, AnalyzeRequest } from './analyzer'
 import * as analytics from './analytics'
@@ -87,9 +87,9 @@ function createWindow() {
 
     mainWindow.once('ready-to-show', showMainAndCloseSplash)
 
-    // Fallback: If ready-to-show is delayed by worker or font initialization, show after finish-load
+    // Fallback: If ready-to-show is delayed by worker or font initialization, show immediately after finish-load
     mainWindow.webContents.once('did-finish-load', () => {
-        setTimeout(showMainAndCloseSplash, 250)
+        setImmediate(showMainAndCloseSplash)
     })
 
     // Load the app
@@ -465,9 +465,93 @@ ipcMain.handle('compiler:set-custom-path', (_, customPath: string) => {
     setCustomCompilerPath(customPath)
 })
 
+interface ToolchainCache {
+    java?: {
+        compilerPath: string
+        runtimePath: string
+        source: 'custom' | 'bundled' | 'system'
+        version?: string
+        javaHome?: string
+        javaCompilerPath?: string
+    }
+    python?: {
+        runtimePath: string
+        source: 'custom' | 'system'
+        version?: string
+        customPath?: string
+    }
+}
+
+let cachedToolchain: ToolchainCache | null = null
+
+function getToolchainCachePath(): string {
+    return join(app.getPath('userData'), 'toolchain-cache.json')
+}
+
+function readToolchainCache(): ToolchainCache {
+    if (cachedToolchain) return cachedToolchain
+    try {
+        const cachePath = getToolchainCachePath()
+        if (existsSync(cachePath)) {
+            cachedToolchain = JSON.parse(readFileSync(cachePath, 'utf-8')) as ToolchainCache
+            return cachedToolchain
+        }
+    } catch { }
+    cachedToolchain = {}
+    return cachedToolchain
+}
+
+function writeToolchainCache(next: ToolchainCache): void {
+    cachedToolchain = next
+    try {
+        const cachePath = getToolchainCachePath()
+        mkdirSync(dirname(cachePath), { recursive: true })
+        writeFileSync(cachePath, JSON.stringify(next, null, 2), 'utf-8')
+    } catch { }
+}
+
 // Java Runtime Detection
 ipcMain.handle('java:detect', async (_, javaHome?: string, javaCompilerPath?: string): Promise<RuntimeInfo> => {
-    return await detectJavaRuntime(javaHome, javaCompilerPath)
+    const cache = readToolchainCache()
+    const cached = cache.java
+    if (
+        cached &&
+        (cached.javaHome || '') === (javaHome || '') &&
+        (cached.javaCompilerPath || '') === (javaCompilerPath || '') &&
+        isAbsolute(cached.compilerPath) &&
+        isAbsolute(cached.runtimePath) &&
+        hydrateJavaRuntimeCache(cached)
+    ) {
+        return {
+            language: 'java',
+            compilerPath: cached.compilerPath,
+            runtimePath: cached.runtimePath,
+            source: cached.source,
+            version: cached.version
+        }
+    }
+
+    const detected = await detectJavaRuntime(javaHome, javaCompilerPath)
+    if (
+        detected.compilerPath &&
+        detected.runtimePath &&
+        detected.source !== 'none' &&
+        isAbsolute(detected.compilerPath) &&
+        isAbsolute(detected.runtimePath)
+    ) {
+        writeToolchainCache({
+            ...cache,
+            java: {
+                compilerPath: detected.compilerPath,
+                runtimePath: detected.runtimePath,
+                source: detected.source,
+                version: detected.version,
+                javaHome,
+                javaCompilerPath
+            }
+        })
+    }
+    return detected
 })
 
 ipcMain.handle('java:browse-compiler', async () => {
@@ -486,11 +570,50 @@ ipcMain.handle('java:browse-compiler', async () => {
 
 ipcMain.handle('java:set-custom-path', (_, customPath: string) => {
     setCustomJavaPath(customPath)
+    const cache = readToolchainCache()
+    if (cache.java) {
+        const next = { ...cache }
+        delete next.java
+        writeToolchainCache(next)
+    }
 })
 
 // Python Runtime Detection & Settings
 ipcMain.handle('python:detect', async (_, customPath?: string): Promise<RuntimeInfo> => {
-    return await detectPython(customPath)
+    const cache = readToolchainCache()
+    const cached = cache.python
+    if (
+        cached &&
+        (cached.customPath || '') === (customPath || '') &&
+        isAbsolute(cached.runtimePath) &&
+        hydratePythonRuntimeCache(cached)
+    ) {
+        return {
+            language: 'python',
+            compilerPath: null,
+            runtimePath: cached.runtimePath,
+            source: cached.source,
+            version: cached.version
+        }
+    }
+
+    const detected = await detectPython(customPath)
+    if (
+        detected.runtimePath &&
+        (detected.source === 'custom' || detected.source === 'system') &&
+        isAbsolute(detected.runtimePath)
+    ) {
+        writeToolchainCache({
+            ...cache,
+            python: {
+                runtimePath: detected.runtimePath,
+                source: detected.source,
+                version: detected.version,
+                customPath
+            }
+        })
+    }
+    return detected
 })
 
 ipcMain.handle('python:browse', async () => {
@@ -509,6 +632,12 @@ ipcMain.handle('python:browse', async () => {
 
 ipcMain.handle('python:set-custom-path', (_, customPath: string) => {
     setCustomPythonPath(customPath)
+    const cache = readToolchainCache()
+    if (cache.python) {
+        const next = { ...cache }
+        delete next.python
+        writeToolchainCache(next)
+    }
 })
 
 ipcMain.handle('python:get-info', () => {

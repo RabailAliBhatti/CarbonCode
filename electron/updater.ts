@@ -72,8 +72,14 @@ function broadcastStatus(info: Partial<UpdateInfo>): void {
     }
 }
 
+export interface ReleaseAsset {
+    name: string
+    browser_download_url: string
+    size: number
+}
+
 // Compare semantic versions (e.g., "4.2.0" vs "4.1.0")
-function isNewerVersion(latest: string, current: string): boolean {
+export function isNewerVersion(latest: string, current: string): boolean {
     const cleanLatest = latest.replace(/^v/i, '').trim()
     const cleanCurrent = current.replace(/^v/i, '').trim()
 
@@ -88,6 +94,31 @@ function isNewerVersion(latest: string, current: string): boolean {
         if (l < c) return false
     }
     return false
+}
+
+/**
+ * Select the matching Windows installer asset for the current installation flavor.
+ */
+export function selectInstallerAsset(assets: ReleaseAsset[], isBundledMinGW: boolean): ReleaseAsset | undefined {
+    const exeAssets = assets.filter(a => a.name.toLowerCase().endsWith('.exe'))
+    if (exeAssets.length === 0) return undefined
+
+    if (isBundledMinGW) {
+        return (
+            exeAssets.find(a => a.name.toLowerCase().includes('full')) ||
+            exeAssets.find(a => {
+                const n = a.name.toLowerCase()
+                return n.includes('setup') && !n.includes('lite')
+            }) ||
+            exeAssets.find(a => !a.name.toLowerCase().includes('lite'))
+        )
+    }
+
+    return (
+        exeAssets.find(a => a.name.toLowerCase().includes('lite')) ||
+        exeAssets.find(a => a.name.toLowerCase().includes('setup')) ||
+        exeAssets[0]
+    )
 }
 
 // Fetch latest release from GitHub API
@@ -137,16 +168,9 @@ export async function checkForUpdates(manual: boolean = false): Promise<UpdateIn
 
                     if (isNewer) {
                         // Find Windows executable installer asset matching installation type
-                        const assets: Array<{ name: string; browser_download_url: string; size: number }> = release.assets || []
+                        const assets: ReleaseAsset[] = release.assets || []
                         const isBundledMinGW = fs.existsSync(path.join(process.resourcesPath, 'mingw64'))
-                        
-                        let installerAsset = assets.find(a => {
-                            const n = a.name.toLowerCase()
-                            return n.endsWith('.exe') && (isBundledMinGW ? n.includes('full') : (n.includes('lite') || n.includes('setup')))
-                        })
-                        if (!installerAsset) {
-                            installerAsset = assets.find(a => a.name.toLowerCase().endsWith('.exe'))
-                        }
+                        const installerAsset = selectInstallerAsset(assets, isBundledMinGW)
 
                         if (!installerAsset) {
                             const info: UpdateInfo = {

@@ -17,7 +17,9 @@
     "test:watch": "vitest",
     "commit": "node scripts/git-commit.js",
     "electron:dev": "concurrently \"npm run dev\" \"wait-on http://localhost:5173 && electron .\"",
-    "electron:build": "npm run build"
+    "electron:build": "npm run build",
+    "release:check": "node scripts/release-hygiene.mjs",
+    "release:prune": "node scripts/release-hygiene.mjs --prune"
   },
   "dependencies": {
     "@monaco-editor/react": "^4.7.0",
