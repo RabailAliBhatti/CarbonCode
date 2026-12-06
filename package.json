@@ -1,6 +1,6 @@
 {
   "name": "carboncode",
-  "version": "4.4.0",
+  "version": "4.4.1",
   "description": "CarbonCode - A lightweight, offline IDE for C, C++, Java, and Python built with Electron, React, and Monaco Editor",
   "main": "dist-electron/main.js",
   "author": "Rabail Ali Bhatti",
@@ -67,6 +67,47 @@
       "dist/**/*",
       "dist-electron/**/*",
       "public/**/*"
+    ],
+    "fileAssociations": [
+      {
+        "ext": [
+          "cpp",
+          "cc",
+          "cxx"
+        ],
+        "name": "C++ Source File",
+        "role": "Editor",
+        "icon": "public/icon.ico"
+      },
+      {
+        "ext": "c",
+        "name": "C Source File",
+        "role": "Editor",
+        "icon": "public/icon.ico"
+      },
+      {
+        "ext": [
+          "h",
+          "hpp",
+          "hh",
+          "hxx"
+        ],
+        "name": "C/C++ Header File",
+        "role": "Editor",
+        "icon": "public/icon.ico"
+      },
+      {
+        "ext": "java",
+        "name": "Java Source File",
+        "role": "Editor",
+        "icon": "public/icon.ico"
+      },
+      {
+        "ext": "py",
+        "name": "Python Source File",
+        "role": "Editor",
+        "icon": "public/icon.ico"
+      }
     ],
     "win": {
       "target": [

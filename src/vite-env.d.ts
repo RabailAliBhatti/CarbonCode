@@ -59,7 +59,13 @@ declare global {
                 rootPath?: string | null
                 cppStandard?: string
                 cStandard?: string
-                testCases: Array<{ id: string; name: string; input: string }>
+                testCases: Array<{
+                    id: string
+                    name: string
+                    input: string
+                    matchMode?: 'exact' | 'contains' | 'regex' | 'variable'
+                    variableCheck?: { expression: string; lineNumber?: number | null }
+                }>
                 timeoutMs?: number
             }) => Promise<{
                 compileSuccess: boolean
@@ -72,6 +78,9 @@ declare global {
                     exitCode: number | null
                     timedOut: boolean
                     executionTimeMs: number
+                    evaluatedValue?: string
+                    evaluationError?: string
+                    inspectedLine?: number
                 }>
             }>
             runCppcheckAnalysis?: (request: {
@@ -178,6 +187,8 @@ declare global {
             onFileChanged: (callback: (filePath: string) => void) => () => void
             onWorkspaceRefresh: (callback: () => void) => () => void
             onSessionDiscard: (callback: () => void) => () => void
+            consumeLaunchPaths?: () => Promise<{ files: string[]; folders: string[] }>
+            onOpenPaths?: (callback: (targets: { files: string[]; folders: string[] }) => void) => () => void
             checkForUpdates: (manual?: boolean) => Promise<{ status: string; currentVersion: string; newVersion?: string; releaseNotes?: string; downloadUrl?: string; errorMessage?: string }>
             downloadUpdate: (customUrl?: string) => Promise<boolean>
             installUpdate: () => Promise<boolean>

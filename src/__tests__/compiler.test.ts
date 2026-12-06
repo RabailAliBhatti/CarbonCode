@@ -13,6 +13,9 @@ vi.mock('child_process', () => ({
 
 vi.mock('fs', () => ({
     writeFileSync: vi.fn(),
+    readFileSync: vi.fn(() => ''),
+    unlinkSync: vi.fn(),
+    readdirSync: vi.fn(() => []),
     existsSync: vi.fn(() => false),
     mkdirSync: vi.fn(),
     rmSync: vi.fn()
@@ -554,6 +557,67 @@ describe('Compiler Pipeline', () => {
             expect(errors.length).toBe(1)
             expect(errors[0].message).toContain('Requires C++17 or higher')
             expect(errors[0].message).toContain('Set C++ Standard to C++17 in the toolbar')
+        })
+    })
+
+    describe('Test runner GDB checkpoint helpers', () => {
+        it('resolves top-level return line inside main() even with loops and switch statements', async () => {
+            const { resolveMainExitLine } = await import('../../electron/compiler')
+            const atmCode = [
+                '#include <iostream>',
+                'int helper() { return 42; }',
+                'int main() {',
+                '    int balance = 0;',
+                '    while (true) {',
+                '        // return 0; inside comment should be ignored',
+                '        if (balance < 0) return 1;',
+                '        break;',
+                '    }',
+                '    return 0;',
+                '}'
+            ].join('\n')
+
+            expect(resolveMainExitLine(atmCode)).toBe(10)
+        })
+
+        it('falls back to closing brace of main() when no top-level return is present', async () => {
+            const { resolveMainExitLine } = await import('../../electron/compiler')
+            const voidLikeMain = [
+                '#include <iostream>',
+                'int main(int argc, char* argv[]) {',
+                '    int x = argc;',
+                '}'
+            ].join('\n')
+
+            expect(resolveMainExitLine(voidLikeMain)).toBe(4)
+        })
+
+        it('adds -g and -O0 flags when compiling C++ with debugSymbols enabled', async () => {
+            const { existsSync } = await import('fs')
+            const { spawn } = await import('child_process')
+
+            vi.mocked(existsSync).mockReturnValue(true)
+
+            const mockStdout = { on: vi.fn() }
+            const mockStderr = { on: vi.fn() }
+            const mockProc = {
+                stdout: mockStdout,
+                stderr: mockStderr,
+                on: vi.fn((event: string, cb: (code: number) => void) => {
+                    if (event === 'close') setTimeout(() => cb(0), 10)
+                }),
+                kill: vi.fn(),
+                stdin: { write: vi.fn() }
+            }
+            vi.mocked(spawn).mockReturnValue(mockProc as any)
+
+            const { compileCode } = await import('../../electron/compiler')
+            await compileCode('int main() { int x = 5; return 0; }', 'c++17', undefined, undefined, true)
+
+            const spawnCall = vi.mocked(spawn).mock.calls[0]
+            const args = spawnCall[1] as string[]
+            expect(args).toContain('-g')
+            expect(args).toContain('-O0')
         })
     })
 })

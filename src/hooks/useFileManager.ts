@@ -181,6 +181,8 @@ export function useFileManager() {
     const [hasRecoveryData, setHasRecoveryData] = useState(false)
     const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
     const pendingRecoveryRef = useRef<{ tabs: FileTab[]; activeTabId: string | null } | null>(null)
+    const tabsRef = useRef<FileTab[]>(tabs)
+    tabsRef.current = tabs
 
     // Load from localStorage on mount — store in ref, don't apply yet
     useEffect(() => {
@@ -228,8 +230,10 @@ export function useFileManager() {
 
     // Open file in new tab or existing tab
     const openFile = useCallback((filePath: string, content: string) => {
-        // Check if file is already open
-        const existingTab = tabs.find(tab => tab.filePath === filePath)
+        const normalizedTarget = filePath.toLowerCase()
+        const existingTab = tabsRef.current.find(
+            tab => tab.filePath && tab.filePath.toLowerCase() === normalizedTarget
+        )
         if (existingTab) {
             setActiveTabId(existingTab.id)
             return existingTab
@@ -244,10 +248,16 @@ export function useFileManager() {
             isDirty: false,
             language: getLanguageFromFileName(filePath)
         }
-        setTabs(prev => [...prev, newTab])
+        tabsRef.current = [...tabsRef.current, newTab]
+        setTabs(prev => {
+            if (prev.some(tab => tab.filePath && tab.filePath.toLowerCase() === normalizedTarget)) {
+                return prev
+            }
+            return [...prev, newTab]
+        })
         setActiveTabId(newTab.id)
         return newTab
-    }, [tabs])
+    }, [])
 
     // Update tab content
     const updateTabContent = useCallback((tabId: string, content: string) => {
@@ -379,8 +389,18 @@ export function useFileManager() {
                     return tab
                 })
             )
-            setTabs(restoredTabs)
-            setActiveTabId(activeId)
+            setTabs(prev => {
+                if (prev.length === 0) return restoredTabs
+                const existingPaths = new Set(
+                    prev.map(t => t.filePath?.toLowerCase()).filter((p): p is string => Boolean(p))
+                )
+                const merged = [
+                    ...restoredTabs.filter(t => !t.filePath || !existingPaths.has(t.filePath.toLowerCase())),
+                    ...prev
+                ]
+                return merged
+            })
+            setActiveTabId(prevActive => prevActive || activeId)
         }
     }, [])
 
@@ -388,8 +408,8 @@ export function useFileManager() {
         setHasRecoveryData(false)
         pendingRecoveryRef.current = null
         clearTabsFromStorage()
-        setTabs([])
-        setActiveTabId(null)
+        // Preserve any external files already opened since boot (e.g. double-clicked in Explorer)
+        setTabs(prev => (prev.length > 0 ? prev : []))
     }, [])
 
     // Force clear storage on "Don't Save" close

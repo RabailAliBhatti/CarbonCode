@@ -1,5 +1,5 @@
 import { execSync, spawn, ChildProcess, SpawnOptions } from 'child_process'
-import { writeFileSync, existsSync, mkdirSync, rmSync, readdirSync } from 'fs'
+import { writeFileSync, readFileSync, unlinkSync, existsSync, mkdirSync, rmSync, readdirSync } from 'fs'
 import { basename, extname, join, dirname } from 'path'
 import { tmpdir } from 'os'
 import { randomUUID } from 'crypto'
@@ -599,7 +599,13 @@ function getIncludeDirs(filePath?: string | null, rootPath?: string | null): str
 /**
  * Compile C++ code only
  */
-export async function compileCode(code: string, cppStandard: string, filePath?: string | null, rootPath?: string | null): Promise<CompileResult> {
+export async function compileCode(
+    code: string,
+    cppStandard: string,
+    filePath?: string | null,
+    rootPath?: string | null,
+    debugSymbols = false
+): Promise<CompileResult> {
     const compiler = await detectCompiler()
 
     if (!compiler) {
@@ -680,6 +686,7 @@ export async function compileCode(code: string, cppStandard: string, filePath?: 
                 '/EHsc',
                 msvcStd,
                 '/W4',
+                ...(debugSymbols ? ['/Zi'] : []),
                 `/Fe:${executableFile}`,
                 sourceFile
             ]
@@ -693,6 +700,7 @@ export async function compileCode(code: string, cppStandard: string, filePath?: 
                 `-std=${effectiveCppStandard}`,
                 '-Wall',
                 '-Wextra',
+                ...(debugSymbols ? ['-g', '-O0'] : []),
                 '-o', executableFile,
                 sourceFile
             ]
@@ -770,7 +778,13 @@ export async function compileCode(code: string, cppStandard: string, filePath?: 
 /**
  * Compile C code only
  */
-export async function compileCCode(code: string, cStandard: string, filePath?: string | null, rootPath?: string | null): Promise<CompileResult> {
+export async function compileCCode(
+    code: string,
+    cStandard: string,
+    filePath?: string | null,
+    rootPath?: string | null,
+    debugSymbols = false
+): Promise<CompileResult> {
     const compiler = await detectCCompiler()
 
     if (!compiler) {
@@ -806,6 +820,7 @@ export async function compileCCode(code: string, cStandard: string, filePath?: s
                 '/EHsc',
                 msvcStd,
                 '/W4',
+                ...(debugSymbols ? ['/Zi'] : []),
                 `/Fe:${executableFile}`,
                 sourceFile
             ]
@@ -819,6 +834,7 @@ export async function compileCCode(code: string, cStandard: string, filePath?: s
                 `-std=${cStandard || 'c17'}`,
                 '-Wall',
                 '-Wextra',
+                ...(debugSymbols ? ['-g', '-O0'] : []),
                 '-o', executableFile,
                 sourceFile
             ]
@@ -1283,10 +1299,17 @@ function runCompilationProcess(
     })
 }
 
+export type TestMatchMode = 'exact' | 'contains' | 'regex' | 'variable'
+
 export interface TestCaseRunInput {
     id: string
     name: string
     input: string
+    matchMode?: TestMatchMode
+    variableCheck?: {
+        expression: string
+        lineNumber?: number | null
+    }
 }
 
 export interface TestCaseRunRequest {
@@ -1307,6 +1330,9 @@ export interface TestCaseRawResult {
     exitCode: number | null
     timedOut: boolean
     executionTimeMs: number
+    evaluatedValue?: string
+    evaluationError?: string
+    inspectedLine?: number
 }
 
 export interface TestBatchResponse {
@@ -1410,20 +1436,390 @@ function runSingleTestProcess(
 }
 
 /**
+ * Locate the closing checkpoint line inside C/C++ main() (top-level return or closing brace).
+ */
+export function resolveMainExitLine(code: string): number | null {
+    const isIdent = (ch: string) => /[A-Za-z0-9_]/.test(ch)
+    let line = 1
+    let braceDepth = 0
+    let inMain = false
+    let parenDepth = 0
+    let expectingMainParen = false
+    let expectingMainBrace = false
+    let lastTopLevelReturnLine: number | null = null
+
+    for (let i = 0; i < code.length; i++) {
+        const ch = code[i]
+        const next = code[i + 1]
+
+        if (ch === '\n') {
+            line++
+            continue
+        }
+
+        // Line comment
+        if (ch === '/' && next === '/') {
+            i += 2
+            while (i < code.length && code[i] !== '\n') i++
+            if (i < code.length && code[i] === '\n') line++
+            continue
+        }
+
+        // Block comment
+        if (ch === '/' && next === '*') {
+            i += 2
+            while (i < code.length - 1 && !(code[i] === '*' && code[i + 1] === '/')) {
+                if (code[i] === '\n') line++
+                i++
+            }
+            i++
+            continue
+        }
+
+        // String or char literal
+        if (ch === '"' || ch === "'") {
+            const quote = ch
+            i++
+            while (i < code.length) {
+                if (code[i] === '\\') {
+                    if (code[i + 1] === '\n') line++
+                    i += 2
+                    continue
+                }
+                if (code[i] === '\n') line++
+                if (code[i] === quote) break
+                i++
+            }
+            continue
+        }
+
+        // Handle waiting for main(...) signature
+        if (expectingMainParen) {
+            if (/\s/.test(ch)) continue
+            if (ch === '(') {
+                expectingMainParen = false
+                parenDepth = 1
+                continue
+            }
+            expectingMainParen = false
+        }
+
+        if (parenDepth > 0) {
+            if (ch === '(') parenDepth++
+            else if (ch === ')') {
+                parenDepth--
+                if (parenDepth === 0) expectingMainBrace = true
+            }
+            continue
+        }
+
+        if (expectingMainBrace) {
+            if (/\s/.test(ch)) continue
+            if (ch === '{') {
+                expectingMainBrace = false
+                inMain = true
+                braceDepth = 1
+                continue
+            }
+            expectingMainBrace = false
+        }
+
+        if (ch === '{') {
+            braceDepth++
+            continue
+        }
+
+        if (ch === '}') {
+            braceDepth = Math.max(0, braceDepth - 1)
+            if (inMain && braceDepth === 0) {
+                return lastTopLevelReturnLine ?? line
+            }
+            continue
+        }
+
+        // Match identifiers at top-level or direct main scope
+        if (/[A-Za-z_]/.test(ch)) {
+            const prevChar = i > 0 ? code[i - 1] : ''
+            if (isIdent(prevChar)) continue
+            let end = i + 1
+            while (end < code.length && isIdent(code[end])) end++
+            const word = code.slice(i, end)
+
+            if (!inMain && braceDepth === 0 && word === 'main') {
+                expectingMainParen = true
+            } else if (inMain && braceDepth === 1 && word === 'return') {
+                lastTopLevelReturnLine = line
+            }
+            i = end - 1
+        }
+    }
+
+    return lastTopLevelReturnLine
+}
+
+function findGdbTool(): string | null {
+    const exeName = process.platform === 'win32' ? 'gdb.exe' : 'gdb'
+    const binDir = findBundledMingw()
+    if (binDir) {
+        const bundledGdb = join(binDir, exeName)
+        if (existsSync(bundledGdb)) return bundledGdb
+    }
+    try {
+        execSync('gdb --version', { stdio: 'pipe', timeout: 3000, windowsHide: true })
+        return 'gdb'
+    } catch {
+        return null
+    }
+}
+
+function unescapeGdbMiString(raw: string): string {
+    return raw
+        .replace(/\\"/g, '"')
+        .replace(/\\\\/g, '\\')
+        .replace(/\\n/g, '\n')
+        .replace(/\\t/g, '\t')
+        .replace(/\\r/g, '\r')
+}
+
+function runSingleGdbTestProcess(
+    id: string,
+    gdbPath: string,
+    exePath: string,
+    sourceFileName: string,
+    cwd: string,
+    stdinInput: string,
+    expression: string,
+    targetLine: number,
+    timeoutMs: number,
+    tempDir: string,
+    env?: NodeJS.ProcessEnv
+): Promise<TestCaseRawResult> {
+    const trimmedExpr = expression.trim()
+    if (!trimmedExpr) {
+        return Promise.resolve({
+            id,
+            stdout: '',
+            stderr: '',
+            exitCode: null,
+            timedOut: false,
+            executionTimeMs: 0,
+            evaluationError: 'Enter a variable or expression to check.',
+            inspectedLine: targetLine
+        })
+    }
+
+    return new Promise((resolve) => {
+        const start = Date.now()
+        const safeId = id.replace(/[^A-Za-z0-9_-]/g, '_')
+        const stdinFile = join(tempDir, `gdb-in-${safeId}-${randomUUID()}.txt`)
+        const stdoutFile = join(tempDir, `gdb-out-${safeId}-${randomUUID()}.txt`)
+        const fwd = (p: string) => p.replace(/\\/g, '/')
+
+        writeFileSync(
+            stdinFile,
+            stdinInput.length > 0 ? (stdinInput.endsWith('\n') ? stdinInput : `${stdinInput}\n`) : '',
+            'utf-8'
+        )
+        writeFileSync(stdoutFile, '', 'utf-8')
+
+        const proc = spawn(gdbPath, ['--interpreter=mi', '-q', exePath], {
+            cwd,
+            shell: false,
+            windowsHide: true,
+            ...(env ? { env } : {})
+        })
+
+        let lineBuf = ''
+        let stderr = ''
+        let timedOut = false
+        let resolved = false
+        let exitCode: number | null = null
+        let evaluatedValue: string | undefined
+        let evaluationError: string | undefined
+        let phase: 'init' | 'break' | 'run' | 'eval' | 'continue' | 'exiting' = 'init'
+
+        const killTree = () => {
+            try {
+                if (process.platform === 'win32' && proc.pid) {
+                    spawn('taskkill', ['/F', '/T', '/PID', String(proc.pid)], {
+                        stdio: 'ignore',
+                        detached: true,
+                        windowsHide: true
+                    }).unref()
+                } else {
+                    proc.kill('SIGKILL')
+                }
+            } catch {
+                try { proc.kill('SIGKILL') } catch { }
+            }
+        }
+
+        const timer = setTimeout(() => {
+            timedOut = true
+            killTree()
+        }, timeoutMs)
+
+        const sendMi = (cmd: string) => {
+            try {
+                proc.stdin?.write(`${cmd}\n`)
+            } catch { }
+        }
+
+        const exitGdb = () => {
+            if (phase === 'exiting') return
+            phase = 'exiting'
+            sendMi('-gdb-exit')
+        }
+
+        const handleLine = (line: string) => {
+            const trimmed = line.trim()
+            if (!trimmed) return
+
+            if (phase === 'init') {
+                if (trimmed === '(gdb)') {
+                    phase = 'break'
+                    sendMi(`-break-insert -t ${sourceFileName}:${targetLine}`)
+                }
+                return
+            }
+
+            if (phase === 'break') {
+                if (trimmed.startsWith('^error,')) {
+                    const msgMatch = trimmed.match(/msg="((?:[^"\\]|\\.)*)"/)
+                    evaluationError = msgMatch ? unescapeGdbMiString(msgMatch[1]) : `Could not set breakpoint at line ${targetLine}`
+                    exitGdb()
+                } else if (trimmed === '(gdb)' && !evaluationError) {
+                    phase = 'run'
+                    sendMi(`-interpreter-exec console "run < \\"${fwd(stdinFile)}\\" > \\"${fwd(stdoutFile)}\\""`)
+                }
+                return
+            }
+
+            if (phase === 'run') {
+                if (trimmed.startsWith('*stopped,')) {
+                    if (trimmed.includes('reason="breakpoint-hit"')) {
+                        phase = 'eval'
+                        const escapedExpr = trimmedExpr.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+                        sendMi(`-data-evaluate-expression "${escapedExpr}"`)
+                    } else if (trimmed.includes('reason="exited-normally"')) {
+                        exitCode = 0
+                        evaluationError = `Program exited before reaching line ${targetLine}`
+                        exitGdb()
+                    } else if (trimmed.includes('reason="exited"')) {
+                        const codeMatch = trimmed.match(/exit-code="([^"]+)"/)
+                        exitCode = codeMatch ? parseInt(codeMatch[1], 8) : 1
+                        evaluationError = `Program exited (code ${exitCode}) before reaching line ${targetLine}`
+                        exitGdb()
+                    } else {
+                        const sigMatch = trimmed.match(/signal-meaning="([^"]+)"/)
+                        exitCode = 1
+                        evaluationError = sigMatch
+                            ? `Program stopped (${sigMatch[1]}) before reaching line ${targetLine}`
+                            : `Execution stopped before reaching line ${targetLine}`
+                        exitGdb()
+                    }
+                }
+                return
+            }
+
+            if (phase === 'eval') {
+                if (trimmed.startsWith('^done,value="')) {
+                    const valMatch = trimmed.match(/value="((?:[^"\\]|\\.)*)"/)
+                    evaluatedValue = valMatch ? unescapeGdbMiString(valMatch[1]) : ''
+                } else if (trimmed.startsWith('^error,')) {
+                    const msgMatch = trimmed.match(/msg="((?:[^"\\]|\\.)*)"/)
+                    evaluationError = msgMatch ? unescapeGdbMiString(msgMatch[1]) : `Failed to evaluate "${trimmedExpr}"`
+                } else if (trimmed === '(gdb)' && (evaluatedValue !== undefined || evaluationError !== undefined)) {
+                    phase = 'continue'
+                    sendMi('-exec-continue')
+                }
+                return
+            }
+
+            if (phase === 'continue') {
+                if (trimmed.startsWith('*stopped,')) {
+                    if (trimmed.includes('reason="exited-normally"')) {
+                        exitCode = 0
+                    } else if (trimmed.includes('reason="exited"')) {
+                        const codeMatch = trimmed.match(/exit-code="([^"]+)"/)
+                        exitCode = codeMatch ? parseInt(codeMatch[1], 8) : 1
+                    } else {
+                        exitCode = 1
+                    }
+                    exitGdb()
+                }
+            }
+        }
+
+        proc.stdout?.on('data', (chunk: Buffer) => {
+            lineBuf += chunk.toString('utf-8')
+            const lines = lineBuf.split(/\r?\n/)
+            lineBuf = lines.pop() || ''
+            for (const l of lines) handleLine(l)
+        })
+
+        proc.stderr?.on('data', (chunk: Buffer) => {
+            if (stderr.length < MAX_TEST_CAPTURE_BYTES) {
+                stderr += chunk.toString('utf-8')
+            }
+        })
+
+        const finish = (fallbackCode: number | null) => {
+            if (resolved) return
+            resolved = true
+            clearTimeout(timer)
+            if (lineBuf) handleLine(lineBuf)
+
+            let stdout = ''
+            try {
+                if (existsSync(stdoutFile)) {
+                    stdout = readFileSync(stdoutFile, 'utf-8').slice(0, MAX_TEST_CAPTURE_BYTES)
+                }
+            } catch { }
+
+            try { if (existsSync(stdinFile)) unlinkSync(stdinFile) } catch { }
+            try { if (existsSync(stdoutFile)) unlinkSync(stdoutFile) } catch { }
+
+            resolve({
+                id,
+                stdout,
+                stderr,
+                exitCode: exitCode ?? fallbackCode,
+                timedOut,
+                executionTimeMs: Date.now() - start,
+                evaluatedValue,
+                evaluationError,
+                inspectedLine: targetLine
+            })
+        }
+
+        proc.on('close', (code) => finish(code))
+        proc.on('error', (err) => {
+            stderr += err.message
+            evaluationError = evaluationError || err.message
+            finish(1)
+        })
+    })
+}
+
+/**
  * Compile once (for C/C++/Java) and run all automated test cases sequentially with stdin + timeout protection.
  */
 export async function runTestCasesBatch(request: TestCaseRunRequest): Promise<TestBatchResponse> {
     const timeoutMs = request.timeoutMs ?? 5000
+    const needsVariableCheck = request.testCases.some((tc) => tc.matchMode === 'variable')
+    const compileWithDebug = needsVariableCheck && (request.language === 'cpp' || request.language === 'c')
     let tempDirToCleanup: string | undefined
     let cmd = ''
     let args: string[] = []
     let cwd = ''
     let env: NodeJS.ProcessEnv | undefined
     let compileTimeMs = 0
+    let sourceFileName = request.language === 'c' ? 'main.c' : 'main.cpp'
 
     try {
         if (request.language === 'cpp') {
-            const comp = await compileCode(request.code, request.cppStandard || 'c++17', request.filePath, request.rootPath)
+            const comp = await compileCode(request.code, request.cppStandard || 'c++17', request.filePath, request.rootPath, compileWithDebug)
             compileTimeMs = comp.compileTime || 0
             if (!comp.success || !comp.executablePath) {
                 return { compileSuccess: false, compileError: comp.error || 'Compilation failed', compileTimeMs, results: [] }
@@ -1433,7 +1829,7 @@ export async function runTestCasesBatch(request: TestCaseRunRequest): Promise<Te
             cwd = request.filePath ? dirname(request.filePath) : comp.tempDir!
             env = isBundledCompiler ? getBundledMingwEnv() : undefined
         } else if (request.language === 'c') {
-            const comp = await compileCCode(request.code, request.cStandard || 'c17', request.filePath, request.rootPath)
+            const comp = await compileCCode(request.code, request.cStandard || 'c17', request.filePath, request.rootPath, compileWithDebug)
             compileTimeMs = comp.compileTime || 0
             if (!comp.success || !comp.executablePath) {
                 return { compileSuccess: false, compileError: comp.error || 'Compilation failed', compileTimeMs, results: [] }
@@ -1471,8 +1867,68 @@ export async function runTestCasesBatch(request: TestCaseRunRequest): Promise<Te
             return { compileSuccess: false, compileError: `Unsupported language for test runner: ${request.language}`, results: [] }
         }
 
+        const gdbPath = compileWithDebug ? findGdbTool() : null
+        const defaultExitLine = compileWithDebug ? resolveMainExitLine(request.code) : null
+
         const results: TestCaseRawResult[] = []
         for (const tc of request.testCases) {
+            if (tc.matchMode === 'variable') {
+                if (request.language !== 'c' && request.language !== 'cpp') {
+                    results.push({
+                        id: tc.id,
+                        stdout: '',
+                        stderr: '',
+                        exitCode: null,
+                        timedOut: false,
+                        executionTimeMs: 0,
+                        evaluationError: 'Variable checks are currently supported for C and C++ only.'
+                    })
+                    continue
+                }
+                if (!gdbPath) {
+                    results.push({
+                        id: tc.id,
+                        stdout: '',
+                        stderr: '',
+                        exitCode: null,
+                        timedOut: false,
+                        executionTimeMs: 0,
+                        evaluationError: 'GDB debugger not found. Please ensure MinGW with gdb.exe is installed.'
+                    })
+                    continue
+                }
+                const targetLine = tc.variableCheck?.lineNumber && tc.variableCheck.lineNumber > 0
+                    ? tc.variableCheck.lineNumber
+                    : defaultExitLine
+                if (!targetLine) {
+                    results.push({
+                        id: tc.id,
+                        stdout: '',
+                        stderr: '',
+                        exitCode: null,
+                        timedOut: false,
+                        executionTimeMs: 0,
+                        evaluationError: 'Could not find the end of main(). Specify a line number manually.'
+                    })
+                    continue
+                }
+                const res = await runSingleGdbTestProcess(
+                    tc.id,
+                    gdbPath,
+                    cmd,
+                    sourceFileName,
+                    cwd,
+                    tc.input,
+                    tc.variableCheck?.expression || '',
+                    targetLine,
+                    timeoutMs,
+                    tempDirToCleanup!,
+                    env
+                )
+                results.push(res)
+                continue
+            }
+
             const res = await runSingleTestProcess(tc.id, cmd, args, cwd, tc.input, timeoutMs, env)
             results.push(res)
         }

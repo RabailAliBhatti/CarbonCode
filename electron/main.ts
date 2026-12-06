@@ -8,14 +8,62 @@ import { getDebugger, DebugState } from './debugger'
 import { runCppcheckAnalysis, AnalyzeRequest } from './analyzer'
 import * as analytics from './analytics'
 import { initUpdater } from './updater'
+import { extractLaunchTargets, type LaunchTargets } from './launchArgs'
 
 // Set app name BEFORE anything else for Windows taskbar
 app.name = 'CarbonCode'
 app.setName('CarbonCode')
 app.setAppUserModelId('com.rabailalibhatti.carboncode')
 
+// Single-instance lock: forward Explorer/CLI double-clicks to the active window
+const gotSingleInstanceLock = app.requestSingleInstanceLock()
+if (!gotSingleInstanceLock) {
+    app.quit()
+}
+
 // Store main window reference
 let mainWindow: BrowserWindow | null = null
+let rendererReadyForPaths = false
+const pendingLaunchFiles: string[] = []
+const pendingLaunchFolders: string[] = []
+
+function enqueueLaunchTargets(targets: LaunchTargets) {
+    for (const f of targets.files) {
+        if (!pendingLaunchFiles.includes(f)) pendingLaunchFiles.push(f)
+    }
+    for (const d of targets.folders) {
+        if (!pendingLaunchFolders.includes(d)) pendingLaunchFolders.push(d)
+    }
+}
+
+function dispatchOrQueueLaunchTargets(targets: LaunchTargets) {
+    if (targets.files.length === 0 && targets.folders.length === 0) return
+    if (mainWindow && !mainWindow.isDestroyed() && rendererReadyForPaths) {
+        mainWindow.webContents.send('app:open-paths', targets)
+    } else {
+        enqueueLaunchTargets(targets)
+    }
+}
+
+if (gotSingleInstanceLock) {
+    enqueueLaunchTargets(extractLaunchTargets(process.argv, process.cwd(), [app.getAppPath()]))
+
+    app.on('second-instance', (_event, commandLine, workingDirectory) => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+            if (mainWindow.isMinimized()) mainWindow.restore()
+            mainWindow.show()
+            mainWindow.focus()
+        }
+        const targets = extractLaunchTargets(commandLine, workingDirectory, [app.getAppPath()])
+        dispatchOrQueueLaunchTargets(targets)
+    })
+
+    app.on('open-file', (event, filePath) => {
+        event.preventDefault()
+        const targets = extractLaunchTargets(['carboncode', filePath], process.cwd(), [app.getAppPath()])
+        dispatchOrQueueLaunchTargets(targets)
+    })
+}
 
 // Store current file state
 let isDirty = false
@@ -100,6 +148,10 @@ function createWindow() {
     }
 
     // Force title after page loads
+    mainWindow.webContents.on('did-start-loading', () => {
+        rendererReadyForPaths = false
+    })
+
     mainWindow.webContents.on('did-finish-load', () => {
         if (mainWindow) {
             mainWindow.setTitle('CarbonCode')
@@ -1660,8 +1712,16 @@ ipcMain.handle('fs:find-in-files', async (_, rootPath: string, query: string, op
     return { results, truncated }
 })
 
+ipcMain.handle('app:consume-launch-paths', () => {
+    rendererReadyForPaths = true
+    const files = pendingLaunchFiles.splice(0, pendingLaunchFiles.length)
+    const folders = pendingLaunchFolders.splice(0, pendingLaunchFolders.length)
+    return { files, folders }
+})
+
 // App lifecycle
 app.whenReady().then(() => {
+    if (!gotSingleInstanceLock) return
     // Force app name for Windows taskbar
     app.setName('CarbonCode')
 

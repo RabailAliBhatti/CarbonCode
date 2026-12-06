@@ -4,11 +4,20 @@
  * and per-file test case persistence.
  */
 
+export type TestMatchMode = 'exact' | 'contains' | 'regex' | 'variable'
+
+export interface VariableAssertionSpec {
+    expression: string
+    lineNumber?: number | null
+}
+
 export interface TestCaseItem {
     id: string
     name: string
     input: string
     expectedOutput: string
+    matchMode?: TestMatchMode
+    variableCheck?: VariableAssertionSpec
 }
 
 export type TestCaseVerdict = 'idle' | 'passed' | 'failed' | 'timeout' | 'runtime-error'
@@ -27,11 +36,15 @@ export interface TestCaseRawExecution {
     exitCode: number | null
     timedOut: boolean
     executionTimeMs: number
+    evaluatedValue?: string
+    evaluationError?: string
+    inspectedLine?: number
 }
 
 export interface TestCaseGradedResult {
     id: string
     verdict: TestCaseVerdict
+    matchMode: TestMatchMode
     actualOutput: string
     stderr: string
     exitCode: number | null
@@ -39,6 +52,9 @@ export interface TestCaseGradedResult {
     expectedNormalized: string
     actualNormalized: string
     diffLines: TestDiffLine[]
+    evaluatedValue?: string
+    evaluationError?: string
+    inspectedLine?: number
 }
 
 /**
@@ -62,6 +78,7 @@ export function gradeTestCase(
     raw: TestCaseRawExecution,
     strictWhitespace = false
 ): TestCaseGradedResult {
+    const matchMode: TestMatchMode = item.matchMode || 'exact'
     const expectedNormalized = normalizeOutput(item.expectedOutput, strictWhitespace)
     const actualNormalized = normalizeOutput(raw.stdout, strictWhitespace)
 
@@ -70,22 +87,51 @@ export function gradeTestCase(
     const maxLen = Math.max(expLines.length, actLines.length)
 
     const diffLines: TestDiffLine[] = []
-    for (let i = 0; i < maxLen; i++) {
-        const exp = expLines[i] ?? ''
-        const act = actLines[i] ?? ''
-        diffLines.push({
-            lineNumber: i + 1,
-            expected: exp,
-            actual: act,
-            match: i < expLines.length && i < actLines.length && exp === act
-        })
+    if (matchMode === 'exact') {
+        for (let i = 0; i < maxLen; i++) {
+            const exp = expLines[i] ?? ''
+            const act = actLines[i] ?? ''
+            diffLines.push({
+                lineNumber: i + 1,
+                expected: exp,
+                actual: act,
+                match: i < expLines.length && i < actLines.length && exp === act
+            })
+        }
     }
 
     let verdict: TestCaseVerdict
+    let evaluationError = raw.evaluationError
+
     if (raw.timedOut) {
         verdict = 'timeout'
-    } else if (raw.exitCode !== null && raw.exitCode !== 0) {
+    } else if (raw.exitCode !== null && raw.exitCode !== 0 && matchMode !== 'variable') {
         verdict = 'runtime-error'
+    } else if (matchMode === 'contains') {
+        const matched =
+            expectedNormalized === ''
+                ? actualNormalized === ''
+                : actualNormalized.includes(expectedNormalized)
+        verdict = matched ? 'passed' : 'failed'
+    } else if (matchMode === 'regex') {
+        try {
+            const pattern = new RegExp(item.expectedOutput, 'm')
+            verdict = pattern.test(actualNormalized) ? 'passed' : 'failed'
+        } catch (err) {
+            verdict = 'failed'
+            evaluationError = `Invalid regex: ${err instanceof Error ? err.message : String(err)}`
+        }
+    } else if (matchMode === 'variable') {
+        if (evaluationError) {
+            verdict = 'failed'
+        } else if (raw.exitCode !== null && raw.exitCode !== 0 && raw.evaluatedValue === undefined) {
+            verdict = 'runtime-error'
+        } else if (raw.evaluatedValue === undefined) {
+            verdict = 'failed'
+            evaluationError = 'Variable value could not be inspected.'
+        } else {
+            verdict = raw.evaluatedValue.trim() === item.expectedOutput.trim() ? 'passed' : 'failed'
+        }
     } else if (expectedNormalized === actualNormalized) {
         verdict = 'passed'
     } else {
@@ -95,13 +141,17 @@ export function gradeTestCase(
     return {
         id: item.id,
         verdict,
+        matchMode,
         actualOutput: raw.stdout,
         stderr: raw.stderr,
         exitCode: raw.exitCode,
         executionTimeMs: raw.executionTimeMs,
         expectedNormalized,
         actualNormalized,
-        diffLines
+        diffLines,
+        evaluatedValue: raw.evaluatedValue,
+        evaluationError,
+        inspectedLine: raw.inspectedLine
     }
 }
 

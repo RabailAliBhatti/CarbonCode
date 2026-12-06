@@ -58,7 +58,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
         rootPath?: string | null
         cppStandard?: string
         cStandard?: string
-        testCases: Array<{ id: string; name: string; input: string }>
+        testCases: Array<{
+            id: string
+            name: string
+            input: string
+            matchMode?: 'exact' | 'contains' | 'regex' | 'variable'
+            variableCheck?: { expression: string; lineNumber?: number | null }
+        }>
         timeoutMs?: number
     }) => ipcRenderer.invoke('tests:run-batch', request),
     runCppcheckAnalysis: (request: {
@@ -160,6 +166,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
     // Session management
     onSessionDiscard: (cb: () => void) => onIpc('session:discard', cb),
+    consumeLaunchPaths: () => ipcRenderer.invoke('app:consume-launch-paths'),
+    onOpenPaths: (cb: (targets: { files: string[]; folders: string[] }) => void) => onIpc('app:open-paths', cb),
 
     // Auto-updater API
     checkForUpdates: (manual?: boolean) => ipcRenderer.invoke('updater:check', manual),

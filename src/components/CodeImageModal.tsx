@@ -180,6 +180,119 @@ function tokenizeLine(line: string, _language: string): SyntaxToken[] {
     return tokens
 }
 
+const CODE_FONT_FAMILY = `'JetBrains Mono', 'Cascadia Code', 'Fira Code', 'Consolas', 'Courier New', monospace`
+
+/**
+ * Draw a signature CarbonCode hexagonal emblem + frosted glass brand pill on the exported card.
+ */
+function drawCarbonCodeWatermark(
+    ctx: CanvasRenderingContext2D,
+    canvasWidth: number,
+    canvasHeight: number,
+    padding: number,
+    bottomPadding: number
+) {
+    const badgeHeight = 24
+    const badgeXRight = canvasWidth - padding
+    const badgeY = canvasHeight - (bottomPadding / 2) - (badgeHeight / 2) + 2
+
+    ctx.save()
+
+    ctx.font = `700 11px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif`
+    const carbonW = ctx.measureText('Carbon').width
+    const codeW = ctx.measureText('Code').width
+    ctx.font = `600 9px ${CODE_FONT_FAMILY}`
+    const tagW = ctx.measureText('IDE').width
+
+    const iconSize = 14
+    const leftPad = 9
+    const iconGap = 7
+    const divGap = 7
+    const rightPad = 9
+    const badgeWidth = leftPad + iconSize + iconGap + carbonW + codeW + divGap + 1 + divGap + tagW + rightPad
+    const badgeX = badgeXRight - badgeWidth
+
+    // Pill backdrop + subtle gradient stroke
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.35)'
+    ctx.shadowBlur = 10
+    ctx.shadowOffsetY = 3
+    ctx.fillStyle = 'rgba(11, 16, 28, 0.78)'
+    ctx.beginPath()
+    ctx.roundRect(badgeX, badgeY, badgeWidth, badgeHeight, 999)
+    ctx.fill()
+
+    ctx.shadowColor = 'transparent'
+    const borderGrad = ctx.createLinearGradient(badgeX, badgeY, badgeX + badgeWidth, badgeY + badgeHeight)
+    borderGrad.addColorStop(0, 'rgba(56, 189, 248, 0.55)')
+    borderGrad.addColorStop(0.5, 'rgba(129, 140, 248, 0.45)')
+    borderGrad.addColorStop(1, 'rgba(236, 72, 153, 0.4)')
+    ctx.strokeStyle = borderGrad
+    ctx.lineWidth = 1
+    ctx.beginPath()
+    ctx.roundRect(badgeX, badgeY, badgeWidth, badgeHeight, 999)
+    ctx.stroke()
+
+    // Unique hexagonal carbon-lattice icon
+    const cx = badgeX + leftPad + iconSize / 2
+    const cy = badgeY + badgeHeight / 2
+    const r = iconSize / 2 - 0.5
+    const hexGrad = ctx.createLinearGradient(cx - r, cy - r, cx + r, cy + r)
+    hexGrad.addColorStop(0, '#38bdf8')
+    hexGrad.addColorStop(1, '#818cf8')
+
+    ctx.strokeStyle = hexGrad
+    ctx.lineWidth = 1.4
+    ctx.beginPath()
+    for (let i = 0; i < 6; i++) {
+        const angle = (Math.PI / 3) * i - Math.PI / 2
+        const px = cx + r * Math.cos(angle)
+        const py = cy + r * Math.sin(angle)
+        if (i === 0) ctx.moveTo(px, py)
+        else ctx.lineTo(px, py)
+    }
+    ctx.closePath()
+    ctx.stroke()
+
+    // Inner angled code glyph inside hexagon
+    ctx.strokeStyle = '#f8fafc'
+    ctx.lineWidth = 1.3
+    ctx.lineCap = 'round'
+    ctx.lineJoin = 'round'
+    ctx.beginPath()
+    ctx.moveTo(cx - 1.8, cy - 2.3)
+    ctx.lineTo(cx - 3.6, cy)
+    ctx.lineTo(cx - 1.8, cy + 2.3)
+    ctx.moveTo(cx + 1.8, cy - 2.3)
+    ctx.lineTo(cx + 3.6, cy)
+    ctx.lineTo(cx + 1.8, cy + 2.3)
+    ctx.stroke()
+
+    // Two-tone CarbonCode wordmark
+    const textY = badgeY + badgeHeight / 2 + 3.8
+    let cursorX = badgeX + leftPad + iconSize + iconGap
+    ctx.textAlign = 'left'
+    ctx.font = `700 11px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif`
+    ctx.fillStyle = '#f8fafc'
+    ctx.fillText('Carbon', cursorX, textY)
+    cursorX += carbonW
+
+    ctx.fillStyle = '#38bdf8'
+    ctx.fillText('Code', cursorX, textY)
+    cursorX += codeW + divGap
+
+    // Hairline divider
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.35)'
+    ctx.fillRect(cursorX, badgeY + 6, 1, badgeHeight - 12)
+    cursorX += 1 + divGap
+
+    // Monospace IDE tag
+    ctx.font = `600 9px ${CODE_FONT_FAMILY}`
+    ctx.fillStyle = '#94a3b8'
+    ctx.fillText('IDE', cursorX, textY - 0.5)
+
+    ctx.restore()
+}
+
 export const CodeImageModal: React.FC<CodeImageModalProps> = ({
     isOpen,
     onClose,
@@ -194,7 +307,7 @@ export const CodeImageModal: React.FC<CodeImageModalProps> = ({
     const [padding, setPadding] = useState<number>(32)
     const [showLineNumbers, setShowLineNumbers] = useState<boolean>(true)
     const [windowStyle, setWindowStyle] = useState<'mac' | 'win' | 'none'>('mac')
-    const [showWatermark, setShowWatermark] = useState<boolean>(true)
+    const [fitPreview, setFitPreview] = useState<boolean>(false)
     const [fontSize, setFontSize] = useState<number>(14)
     const [copied, setCopied] = useState<boolean>(false)
 
@@ -233,8 +346,9 @@ export const CodeImageModal: React.FC<CodeImageModalProps> = ({
         const scale = 2 // 2x Retina resolution
         const lineHeight = fontSize * 1.55
         const titleBarHeight = windowStyle !== 'none' ? 44 : 20
+        const bottomPadding = Math.max(padding, 40)
 
-        const fontMono = `${fontSize}px 'Consolas', 'Cascadia Code', 'Fira Code', 'Courier New', monospace`
+        const fontMono = `${fontSize}px ${CODE_FONT_FAMILY}`
         ctx.font = fontMono
 
         // Measure widest line
@@ -253,7 +367,7 @@ export const CodeImageModal: React.FC<CodeImageModalProps> = ({
         const editorHeight = titleBarHeight + (lines.length * lineHeight) + 28
 
         const canvasWidth = editorWidth + (padding * 2)
-        const canvasHeight = editorHeight + (padding * 2)
+        const canvasHeight = editorHeight + padding + bottomPadding
 
         canvas.width = canvasWidth * scale
         canvas.height = canvasHeight * scale
@@ -363,7 +477,7 @@ export const CodeImageModal: React.FC<CodeImageModalProps> = ({
         lines.forEach((line, index) => {
             // Line number (1-based actual line number)
             if (showLineNumbers) {
-                ctx.font = `${fontSize}px 'Consolas', 'Courier New', monospace`
+                ctx.font = `${fontSize}px ${CODE_FONT_FAMILY}`
                 ctx.fillStyle = '#4b5563'
                 ctx.textAlign = 'right'
                 ctx.fillText(String(startLine + index), cardX + gutterWidth - 16, textY)
@@ -376,8 +490,8 @@ export const CodeImageModal: React.FC<CodeImageModalProps> = ({
 
             for (const token of tokens) {
                 ctx.font = token.italic
-                    ? `italic ${fontSize}px 'Consolas', 'Courier New', monospace`
-                    : `${fontSize}px 'Consolas', 'Courier New', monospace`
+                    ? `italic ${fontSize}px ${CODE_FONT_FAMILY}`
+                    : `${fontSize}px ${CODE_FONT_FAMILY}`
                 ctx.fillStyle = token.color
                 ctx.fillText(token.text, tokenX, textY)
                 tokenX += ctx.measureText(token.text).width
@@ -386,14 +500,9 @@ export const CodeImageModal: React.FC<CodeImageModalProps> = ({
             textY += lineHeight
         })
 
-        // 5. Watermark
-        if (showWatermark) {
-            ctx.fillStyle = 'rgba(255, 255, 255, 0.45)'
-            ctx.font = `600 11px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif`
-            ctx.textAlign = 'right'
-            ctx.fillText('⚡ CarbonCode', canvasWidth - padding - 8, canvasHeight - (padding / 2) + 2)
-        }
-    }, [isOpen, initialCode, fileName, language, theme, padding, showLineNumbers, windowStyle, showWatermark, fontSize, startLine, endLine])
+        // 5. Permanent Signature CarbonCode Watermark
+        drawCarbonCodeWatermark(ctx, canvasWidth, canvasHeight, padding, bottomPadding)
+    }, [isOpen, initialCode, fileName, language, theme, padding, showLineNumbers, windowStyle, fontSize, startLine, endLine])
 
     if (!isOpen) return null
 
@@ -521,9 +630,17 @@ export const CodeImageModal: React.FC<CodeImageModalProps> = ({
                 {/* Body: Canvas Preview + Controls */}
                 <div className="flex-1 flex flex-col md:flex-row min-h-0 overflow-hidden">
                     {/* Live Preview Area */}
-                    <div className="flex-1 p-6 overflow-auto flex items-center justify-center bg-carbon-bg/60 min-h-[340px]">
-                        <div className="shadow-2xl rounded-lg overflow-hidden border border-white/10 max-w-full">
-                            <canvas ref={canvasRef} className="block max-w-full h-auto cursor-pointer" onClick={handleCopy} title="Click to Copy" />
+                    <div
+                        ref={previewContainerRef}
+                        className="flex-1 p-6 overflow-auto flex bg-carbon-bg/60 min-h-[340px]"
+                    >
+                        <div className={`m-auto shadow-2xl rounded-lg overflow-hidden border border-white/10 ${fitPreview ? 'max-w-full' : 'shrink-0'}`}>
+                            <canvas
+                                ref={canvasRef}
+                                className={`block cursor-pointer ${fitPreview ? 'max-w-full h-auto' : ''}`}
+                                onClick={handleCopy}
+                                title="Click to Copy"
+                            />
                         </div>
                     </div>
 
@@ -615,8 +732,8 @@ export const CodeImageModal: React.FC<CodeImageModalProps> = ({
                                 </div>
                                 <input
                                     type="range"
-                                    min="11"
-                                    max="18"
+                                    min="10"
+                                    max="20"
                                     step="1"
                                     value={fontSize}
                                     onChange={(e) => setFontSize(Number(e.target.value))}
@@ -638,11 +755,11 @@ export const CodeImageModal: React.FC<CodeImageModalProps> = ({
                             </label>
 
                             <label className="flex items-center justify-between cursor-pointer py-1 text-carbon-text-secondary hover:text-carbon-text-primary">
-                                <span>Watermark (⚡ CarbonCode)</span>
+                                <span>Fit Preview to Window</span>
                                 <input
                                     type="checkbox"
-                                    checked={showWatermark}
-                                    onChange={(e) => setShowWatermark(e.target.checked)}
+                                    checked={fitPreview}
+                                    onChange={(e) => setFitPreview(e.target.checked)}
                                     className="accent-carbon-accent rounded cursor-pointer w-4 h-4"
                                 />
                             </label>

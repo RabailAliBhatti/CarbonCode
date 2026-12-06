@@ -77,4 +77,115 @@ describe('Automated Test Cases Runner Utilities', () => {
         expect(getTestStorageKey('C:\\Code\\lab1.cpp', 'lab1.cpp')).toBe('carboncode:tests:C:\\Code\\lab1.cpp')
         expect(getTestStorageKey(null, 'Untitled.cpp')).toBe('carboncode:tests:Untitled.cpp')
     })
+
+    it('grades contains match mode against verbose console output', () => {
+        const tc: TestCaseItem = {
+            id: '4',
+            name: 'ATM Deposit Contains',
+            input: '3 5000 4',
+            expectedOutput: 'Your new balance is 5000',
+            matchMode: 'contains'
+        }
+        const passed = gradeTestCase(tc, {
+            id: '4',
+            stdout: 'WELCOME TO SZABIST ATM\r\nYour new balance is 5000\r\nThank you\r\n',
+            stderr: '',
+            exitCode: 0,
+            timedOut: false,
+            executionTimeMs: 14
+        })
+        expect(passed.verdict).toBe('passed')
+
+        const failed = gradeTestCase(tc, {
+            id: '4',
+            stdout: 'WELCOME TO SZABIST ATM\r\nYour new balance is 100\r\n',
+            stderr: '',
+            exitCode: 0,
+            timedOut: false,
+            executionTimeMs: 14
+        })
+        expect(failed.verdict).toBe('failed')
+    })
+
+    it('grades regex match mode and reports invalid regex errors gracefully', () => {
+        const tc: TestCaseItem = {
+            id: '5',
+            name: 'Regex Balance',
+            input: '3 5000 4',
+            expectedOutput: 'balance\\s+is\\s+5000$',
+            matchMode: 'regex'
+        }
+        const passed = gradeTestCase(tc, {
+            id: '5',
+            stdout: 'WELCOME TO SZABIST ATM\nYour new balance is 5000\nDone',
+            stderr: '',
+            exitCode: 0,
+            timedOut: false,
+            executionTimeMs: 10
+        })
+        expect(passed.verdict).toBe('passed')
+
+        const invalidRegex = gradeTestCase(
+            { ...tc, expectedOutput: '[unclosed' },
+            {
+                id: '5',
+                stdout: 'hello',
+                stderr: '',
+                exitCode: 0,
+                timedOut: false,
+                executionTimeMs: 10
+            }
+        )
+        expect(invalidRegex.verdict).toBe('failed')
+        expect(invalidRegex.evaluationError).toContain('Invalid regex:')
+    })
+
+    it('grades variable match mode from GDB evaluated values and errors', () => {
+        const tc: TestCaseItem = {
+            id: '6',
+            name: 'Balance Variable',
+            input: '3 5000 4',
+            expectedOutput: '5000',
+            matchMode: 'variable',
+            variableCheck: { expression: 'balance', lineNumber: null }
+        }
+
+        const passed = gradeTestCase(tc, {
+            id: '6',
+            stdout: 'WELCOME TO SZABIST ATM\n',
+            stderr: '',
+            exitCode: 0,
+            timedOut: false,
+            executionTimeMs: 85,
+            evaluatedValue: '5000',
+            inspectedLine: 27
+        })
+        expect(passed.verdict).toBe('passed')
+        expect(passed.evaluatedValue).toBe('5000')
+        expect(passed.inspectedLine).toBe(27)
+
+        const mismatch = gradeTestCase(tc, {
+            id: '6',
+            stdout: '',
+            stderr: '',
+            exitCode: 0,
+            timedOut: false,
+            executionTimeMs: 80,
+            evaluatedValue: '0',
+            inspectedLine: 27
+        })
+        expect(mismatch.verdict).toBe('failed')
+
+        const gdbError = gradeTestCase(tc, {
+            id: '6',
+            stdout: '',
+            stderr: '',
+            exitCode: 0,
+            timedOut: false,
+            executionTimeMs: 40,
+            evaluationError: 'Program exited before reaching line 27'
+        })
+        expect(gdbError.verdict).toBe('failed')
+        expect(gdbError.evaluationError).toContain('exited before reaching')
+    })
 })

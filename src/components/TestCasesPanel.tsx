@@ -6,7 +6,8 @@ import {
     loadSavedTestCases,
     saveTestCases,
     TestCaseGradedResult,
-    TestCaseItem
+    TestCaseItem,
+    TestMatchMode
 } from '../utils/testRunnerUtils'
 
 interface TestCasesPanelProps {
@@ -65,22 +66,67 @@ export const TestCasesPanel: React.FC<TestCasesPanelProps> = ({
         ])
     }
 
+    const clearCaseResult = (id: string, nextCount = testCases.length) => {
+        setResultsById((prev) => {
+            if (!prev[id]) return prev
+            const copy = { ...prev }
+            delete copy[id]
+            const values = Object.values(copy)
+            if (values.length === 0) {
+                onSummaryChange?.(null)
+            } else {
+                const passed = values.filter((r) => r.verdict === 'passed').length
+                onSummaryChange?.({ passed, total: nextCount })
+            }
+            return copy
+        })
+    }
+
     const handleDeleteCase = (id: string) => {
         setTestCases((prev) => {
             const next = prev.filter((item) => item.id !== id)
             return next.length > 0 ? next : [{ id: `tc-${Date.now()}`, name: 'Test Case 1', input: '', expectedOutput: '' }]
         })
-        setResultsById((prev) => {
-            const copy = { ...prev }
-            delete copy[id]
-            return copy
-        })
+        clearCaseResult(id, Math.max(1, testCases.length - 1))
     }
 
     const updateCaseField = (id: string, field: 'name' | 'input' | 'expectedOutput', value: string) => {
         setTestCases((prev) =>
             prev.map((item) => (item.id === id ? { ...item, [field]: value } : item))
         )
+        if (field !== 'name') {
+            clearCaseResult(id)
+        }
+    }
+
+    const updateCaseMatchMode = (id: string, matchMode: TestMatchMode) => {
+        setTestCases((prev) =>
+            prev.map((item) => {
+                if (item.id !== id) return item
+                return {
+                    ...item,
+                    matchMode,
+                    variableCheck: matchMode === 'variable'
+                        ? (item.variableCheck || { expression: '', lineNumber: null })
+                        : item.variableCheck
+                }
+            })
+        )
+        clearCaseResult(id)
+    }
+
+    const updateCaseVariableCheck = (id: string, patch: { expression?: string; lineNumber?: number | null }) => {
+        setTestCases((prev) =>
+            prev.map((item) => {
+                if (item.id !== id) return item
+                const current = item.variableCheck || { expression: '', lineNumber: null }
+                return {
+                    ...item,
+                    variableCheck: { ...current, ...patch }
+                }
+            })
+        )
+        clearCaseResult(id)
     }
 
     const handleRunAll = async () => {
@@ -106,7 +152,9 @@ export const TestCasesPanel: React.FC<TestCasesPanelProps> = ({
                 testCases: testCases.map((tc) => ({
                     id: tc.id,
                     name: tc.name,
-                    input: tc.input
+                    input: tc.input,
+                    matchMode: tc.matchMode || 'exact',
+                    variableCheck: tc.variableCheck
                 })),
                 timeoutMs: 5000
             })
@@ -255,26 +303,91 @@ export const TestCasesPanel: React.FC<TestCasesPanelProps> = ({
                             }`}
                         >
                             {/* Case Header */}
-                            <div className="flex items-center justify-between gap-2 mb-2">
+                            <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
                                 <div className="flex items-center gap-2 min-w-0">
                                     <input
                                         type="text"
                                         value={tc.name}
                                         onChange={(e) => updateCaseField(tc.id, 'name', e.target.value)}
-                                        className="bg-transparent border-b border-transparent hover:border-carbon-border focus:border-carbon-accent outline-none text-xs font-semibold text-carbon-text-primary px-0.5 py-0.5 w-40"
+                                        className="bg-transparent border-b border-transparent hover:border-carbon-border focus:border-carbon-accent outline-none text-xs font-semibold text-carbon-text-primary px-0.5 py-0.5 w-36"
                                     />
                                     {verdictBadge}
                                 </div>
-                                <button
-                                    onClick={() => handleDeleteCase(tc.id)}
-                                    className="text-carbon-text-muted hover:text-red-400 p-1 rounded transition-colors"
-                                    title="Delete test case"
-                                >
-                                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                                    </svg>
-                                </button>
+                                <div className="flex items-center gap-1.5">
+                                    <select
+                                        value={tc.matchMode || 'exact'}
+                                        onChange={(e) => updateCaseMatchMode(tc.id, e.target.value as TestMatchMode)}
+                                        title="How expected output or variable state is graded"
+                                        className="bg-carbon-bg border border-carbon-border rounded px-2 py-0.5 text-[11px] text-carbon-text-primary focus:border-carbon-accent outline-none cursor-pointer"
+                                    >
+                                        <option value="exact">Exact Output</option>
+                                        <option value="contains">Contains Text</option>
+                                        <option value="regex">Regex Match</option>
+                                        <option
+                                            value="variable"
+                                            disabled={language !== 'c' && language !== 'cpp'}
+                                        >
+                                            Variable Check (C/C++)
+                                        </option>
+                                    </select>
+                                    <button
+                                        onClick={() => handleDeleteCase(tc.id)}
+                                        className="text-carbon-text-muted hover:text-red-400 p-1 rounded transition-colors"
+                                        title="Delete test case"
+                                    >
+                                        <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                                        </svg>
+                                    </button>
+                                </div>
                             </div>
+
+                            {/* Variable Inspection Target (when mode === 'variable') */}
+                            {(tc.matchMode || 'exact') === 'variable' && (
+                                <div className="mb-2 p-2 rounded bg-carbon-bg/70 border border-carbon-border/80 flex flex-wrap items-center gap-2 text-xs">
+                                    <label className="flex items-center gap-1.5 flex-1 min-w-[160px]">
+                                        <span className="text-[10px] uppercase tracking-wider text-carbon-text-muted font-semibold shrink-0">
+                                            Variable
+                                        </span>
+                                        <input
+                                            type="text"
+                                            value={tc.variableCheck?.expression || ''}
+                                            onChange={(e) => updateCaseVariableCheck(tc.id, { expression: e.target.value })}
+                                            placeholder="e.g. balance or arr[0]"
+                                            className="w-full bg-carbon-surface border border-carbon-border rounded px-2 py-1 text-xs font-mono text-carbon-text-primary focus:border-carbon-accent outline-none"
+                                        />
+                                    </label>
+                                    <div className="flex items-center gap-1.5">
+                                        <span className="text-[10px] uppercase tracking-wider text-carbon-text-muted font-semibold">
+                                            Check At
+                                        </span>
+                                        <select
+                                            value={tc.variableCheck?.lineNumber ? 'line' : 'main-end'}
+                                            onChange={(e) =>
+                                                updateCaseVariableCheck(tc.id, {
+                                                    lineNumber: e.target.value === 'line' ? 1 : null
+                                                })
+                                            }
+                                            className="bg-carbon-surface border border-carbon-border rounded px-2 py-1 text-xs text-carbon-text-primary focus:border-carbon-accent outline-none cursor-pointer"
+                                        >
+                                            <option value="main-end">End of main()</option>
+                                            <option value="line">Specific Line #</option>
+                                        </select>
+                                        {tc.variableCheck?.lineNumber ? (
+                                            <input
+                                                type="number"
+                                                min={1}
+                                                value={tc.variableCheck.lineNumber}
+                                                onChange={(e) => {
+                                                    const n = parseInt(e.target.value, 10)
+                                                    updateCaseVariableCheck(tc.id, { lineNumber: Number.isFinite(n) && n > 0 ? n : 1 })
+                                                }}
+                                                className="w-16 bg-carbon-surface border border-carbon-border rounded px-2 py-1 text-xs font-mono text-carbon-text-primary focus:border-carbon-accent outline-none"
+                                            />
+                                        ) : null}
+                                    </div>
+                                </div>
+                            )}
 
                             {/* Inputs & Expected vs Actual Grid */}
                             <div className={`grid gap-2 ${res ? 'grid-cols-1 md:grid-cols-3' : 'grid-cols-1 md:grid-cols-2'}`}>
@@ -286,20 +399,34 @@ export const TestCasesPanel: React.FC<TestCasesPanelProps> = ({
                                         rows={3}
                                         value={tc.input}
                                         onChange={(e) => updateCaseField(tc.id, 'input', e.target.value)}
-                                        placeholder="e.g. 5 10"
+                                        placeholder="e.g. 3 5000 4"
                                         className="w-full bg-carbon-bg border border-carbon-border rounded p-2 text-xs font-mono text-carbon-text-primary focus:border-carbon-accent outline-none resize-y"
                                     />
                                 </div>
 
                                 <div>
                                     <span className="text-[10px] uppercase tracking-wider text-carbon-text-muted font-semibold block mb-1">
-                                        Expected Output
+                                        {(tc.matchMode || 'exact') === 'variable'
+                                            ? 'Expected Value'
+                                            : (tc.matchMode || 'exact') === 'contains'
+                                                ? 'Expected Substring'
+                                                : (tc.matchMode || 'exact') === 'regex'
+                                                    ? 'Expected Regex Pattern'
+                                                    : 'Expected Output'}
                                     </span>
                                     <textarea
                                         rows={3}
                                         value={tc.expectedOutput}
                                         onChange={(e) => updateCaseField(tc.id, 'expectedOutput', e.target.value)}
-                                        placeholder="e.g. 15"
+                                        placeholder={
+                                            (tc.matchMode || 'exact') === 'variable'
+                                                ? 'e.g. 5000'
+                                                : (tc.matchMode || 'exact') === 'contains'
+                                                    ? 'e.g. Your new balance is 5000'
+                                                    : (tc.matchMode || 'exact') === 'regex'
+                                                        ? 'e.g. balance is\\s+5000'
+                                                        : 'e.g. 15'
+                                        }
                                         className="w-full bg-carbon-bg border border-carbon-border rounded p-2 text-xs font-mono text-carbon-text-primary focus:border-carbon-accent outline-none resize-y"
                                     />
                                 </div>
@@ -307,10 +434,39 @@ export const TestCasesPanel: React.FC<TestCasesPanelProps> = ({
                                 {res && (
                                     <div>
                                         <span className="text-[10px] uppercase tracking-wider text-carbon-text-muted font-semibold block mb-1">
-                                            Actual Output {res.verdict === 'failed' ? '(Diff)' : ''}
+                                            Actual Output {res.verdict === 'failed' && res.matchMode === 'exact' ? '(Diff)' : ''}
                                         </span>
-                                        <div className="w-full min-h-[66px] max-h-36 overflow-y-auto bg-carbon-bg border border-carbon-border rounded p-2 text-xs font-mono">
-                                            {res.verdict === 'failed' && res.diffLines.length > 0 ? (
+                                        <div className="w-full min-h-[66px] max-h-40 overflow-y-auto bg-carbon-bg border border-carbon-border rounded p-2 text-xs font-mono">
+                                            {res.matchMode === 'variable' && (
+                                                <div
+                                                    className={`mb-1.5 px-2 py-1 rounded border text-[11px] ${
+                                                        res.verdict === 'passed'
+                                                            ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-200'
+                                                            : 'bg-red-500/15 border-red-500/40 text-red-200'
+                                                    }`}
+                                                >
+                                                    {res.evaluationError ? (
+                                                        <span>{res.evaluationError}</span>
+                                                    ) : (
+                                                        <span>
+                                                            <strong>{tc.variableCheck?.expression || 'expr'}</strong>
+                                                            {' = '}
+                                                            <span>{res.evaluatedValue}</span>
+                                                            {res.inspectedLine ? (
+                                                                <span className="opacity-70 ml-1.5">(line {res.inspectedLine})</span>
+                                                            ) : null}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                            )}
+
+                                            {res.matchMode === 'regex' && res.evaluationError && (
+                                                <div className="mb-1.5 px-2 py-1 rounded bg-red-500/15 border border-red-500/40 text-red-200 text-[11px]">
+                                                    {res.evaluationError}
+                                                </div>
+                                            )}
+
+                                            {res.verdict === 'failed' && res.matchMode === 'exact' && res.diffLines.length > 0 ? (
                                                 <div className="space-y-0.5">
                                                     {res.diffLines.map((line) => (
                                                         <div

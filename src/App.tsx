@@ -549,6 +549,46 @@ function App() {
         }
     }, [openFile])
 
+    const handleOpenLaunchTargets = useCallback(async (targets: { files?: string[]; folders?: string[] }) => {
+        const folders = targets?.folders || []
+        const files = targets?.files || []
+        if (folders.length > 0) {
+            const folderPath = folders[0]
+            setRootPath(folderPath)
+            setShowExplorer(true)
+            setCurrentView('editor')
+            window.electronAPI?.addRecentFolder?.(folderPath)
+            loadProjectSettings(folderPath)
+        }
+        for (const f of files) {
+            await handleOpenFileByPath(f)
+        }
+    }, [handleOpenFileByPath])
+
+    useEffect(() => {
+        if (!window.electronAPI) return
+        let cancelled = false
+
+        const openInitialPaths = async () => {
+            try {
+                const initialTargets = await window.electronAPI.consumeLaunchPaths?.()
+                if (!cancelled && initialTargets && (initialTargets.files.length > 0 || initialTargets.folders.length > 0)) {
+                    await handleOpenLaunchTargets(initialTargets)
+                }
+            } catch { }
+        }
+        void openInitialPaths()
+
+        const cleanupOpenPaths = window.electronAPI.onOpenPaths?.((targets) => {
+            void handleOpenLaunchTargets(targets)
+        })
+
+        return () => {
+            cancelled = true
+            cleanupOpenPaths?.()
+        }
+    }, [handleOpenLaunchTargets])
+
     const handleProjectCreated = useCallback((projectPath: string, primaryFile: string | null) => {
         setRootPath(projectPath)
         setShowExplorer(true)
