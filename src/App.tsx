@@ -132,13 +132,6 @@ function App() {
     const [showFind, setShowFind] = useState<boolean>(false)
     const [showSearch, setShowSearch] = useState<boolean>(false)
 
-    // Sync Dashboard/Editor View with Tabs
-    useEffect(() => {
-        if (tabs.length === 0) {
-            setCurrentView('dashboard')
-        }
-    }, [tabs.length])
-
     // Author name for new file templates
     const [authorName, setAuthorName] = useState<string>('')
 
@@ -195,10 +188,13 @@ function App() {
     )
     const [showDebugPanel, setShowDebugPanel] = useState(false)
 
-    // Track execution start time
+    // Track execution start time & active run lifecycle
     const executionStartRef = useRef<number>(0)
     const activeTabRef = useRef(activeTab)
     activeTabRef.current = activeTab
+    const runningTabIdRef = useRef<string | null>(null)
+    const runSequenceRef = useRef<number>(0)
+    const outputDismissedRef = useRef<boolean>(false)
 
     // High-performance stream buffer for stdout/stderr to prevent UI freeze on high throughput
     const pendingStdoutRef = useRef<string>('')
@@ -209,6 +205,12 @@ function App() {
         if (outputRafIdRef.current) {
             cancelAnimationFrame(outputRafIdRef.current)
             outputRafIdRef.current = null
+        }
+
+        if (outputDismissedRef.current) {
+            pendingStdoutRef.current = ''
+            pendingStderrRef.current = ''
+            return
         }
 
         const outChunk = pendingStdoutRef.current
@@ -246,46 +248,83 @@ function App() {
     }, [])
 
     const scheduleOutputFlush = useCallback(() => {
+        if (outputDismissedRef.current) return
         if (!outputRafIdRef.current) {
             outputRafIdRef.current = requestAnimationFrame(flushOutputBuffer)
         }
     }, [flushOutputBuffer])
+
+    const destroyRunningOutput = useCallback(() => {
+        runSequenceRef.current += 1
+        outputDismissedRef.current = true
+        runningTabIdRef.current = null
+        pendingStdoutRef.current = ''
+        pendingStderrRef.current = ''
+        if (outputRafIdRef.current) {
+            cancelAnimationFrame(outputRafIdRef.current)
+            outputRafIdRef.current = null
+        }
+        window.electronAPI?.stopProcess?.().catch?.(() => { })
+        setIsCompiling(false)
+        setIsRunning(false)
+        setCompilationResult(null)
+        setParsedErrors([])
+    }, [])
+
+    // Sync Dashboard/Editor View and destroy lingering output when all tabs close
+    useEffect(() => {
+        if (tabs.length === 0) {
+            destroyRunningOutput()
+            setCurrentView('dashboard')
+        }
+    }, [tabs.length, destroyRunningOutput])
 
     // Listeners for process output
     useEffect(() => {
         if (!window.electronAPI) return
 
         const cleanStdout = window.electronAPI.onProcessStdout((data) => {
+            if (outputDismissedRef.current) return
             pendingStdoutRef.current += data
             scheduleOutputFlush()
         })
 
         const cleanStderr = window.electronAPI.onProcessStderr((data) => {
+            if (outputDismissedRef.current) return
             pendingStderrRef.current += data
             scheduleOutputFlush()
         })
 
         const cleanExit = window.electronAPI.onProcessExit((code) => {
+            if (outputDismissedRef.current) {
+                pendingStdoutRef.current = ''
+                pendingStderrRef.current = ''
+                runningTabIdRef.current = null
+                setIsRunning(false)
+                return
+            }
             flushOutputBuffer()
             setIsRunning(false)
+            runningTabIdRef.current = null
             const elapsed = Date.now() - executionStartRef.current
             setCompilationResult(prev => {
+                if (!prev) return null
                 if (code !== 0) {
-                    const finalError = (prev?.error || '') + `\nProgram exited with code ${code}`
+                    const finalError = (prev.error || '') + `\nProgram exited with code ${code}`
                     const currentCode = editorRef.current?.getValue() || activeTabRef.current?.content || undefined
                     const parsed = parseCompileErrors(finalError, activeTabRef.current?.filePath || activeTabRef.current?.fileName || undefined, currentCode)
                     if (parsed.length > 0) {
                         setParsedErrors(parsed)
                     }
                     return {
-                        ...prev!,
+                        ...prev,
                         success: false,
                         executionTime: elapsed,
                         error: finalError
                     }
                 }
                 return {
-                    ...prev!,
+                    ...prev,
                     success: true,
                     executionTime: elapsed
                 }
@@ -922,6 +961,9 @@ function App() {
         setIsCompiling(true)
         setCompilationResult(null)
         setParsedErrors([])
+        const currentRunSeq = ++runSequenceRef.current
+        outputDismissedRef.current = false
+        runningTabIdRef.current = activeTab.id
         // Welcome screen logic handled by effect, but we can ensure it's hidden if running (should already be)
 
         const currentCode = editorRef.current?.getValue() || activeTab.content
@@ -940,6 +982,13 @@ function App() {
             cStandard: settings.cStandard,
             runInExternalConsole: settings.consoleMode === 'external'
         })
+
+        if (runSequenceRef.current !== currentRunSeq) {
+            // File/output was closed while compiling
+            window.electronAPI?.stopProcess?.().catch?.(() => { })
+            setIsCompiling(false)
+            return
+        }
 
         setIsCompiling(false)
 
@@ -1006,9 +1055,12 @@ function App() {
             }
             // response === 1 ("Don't Save") falls through
         }
+        if (tabId === activeTabId || tabId === runningTabIdRef.current || tabs.length <= 1) {
+            destroyRunningOutput()
+        }
         await closeTab(tabId)
         return true
-    }, [tabs, activeTabId, markTabSaved, closeTab])
+    }, [tabs, activeTabId, markTabSaved, closeTab, destroyRunningOutput])
 
     // Tab close handler (preserves the (tabId, MouseEvent) signature used by TabBar)
     const handleTabClose = useCallback(async (tabId: string, e?: MouseEvent) => {

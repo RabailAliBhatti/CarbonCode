@@ -1767,6 +1767,7 @@ function Editor({
             <MonacoEditor
                 height="100%"
                 theme="vs-dark"
+                keepCurrentModel={true}
                 onMount={handleEditorMount}
                 options={{
                     fontSize: fontSize,
