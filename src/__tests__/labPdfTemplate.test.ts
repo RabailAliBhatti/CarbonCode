@@ -47,4 +47,56 @@ describe('Academic Lab Report PDF Template', () => {
         expect(html).not.toContain('CCW1')
         expect(html).not.toContain('keywords')
     })
+
+    it('renders per-file execution outputs and sample stdin inputs for multi-file submissions', () => {
+        const html = buildLabReportHtml({
+            metadata: {
+                studentName: 'Abdul Jabbar',
+                rollNumber: '2512111',
+                courseName: 'Fundamentals of Programming',
+                labTitle: 'Lab 02 — Conditionals',
+                instructorName: 'Rabail Ali',
+                objective: 'Multi-file submission',
+                dateStr: 'Dec 7, 2026'
+            },
+            files: [
+                {
+                    fileName: 'C1.cpp',
+                    language: 'cpp',
+                    content: 'int main() { return 0; }',
+                    sampleInput: '25',
+                    outputText: 'Enter Temperature in Celsius: Temperature in fahrenheit = 77.0\nPleasant',
+                    outputError: '',
+                    executionTimeMs: 18
+                },
+                {
+                    fileName: 'helper.h',
+                    language: 'cpp',
+                    content: '#pragma once',
+                    sampleInput: '',
+                    outputText: '',
+                    outputError: ''
+                },
+                {
+                    fileName: 'C2.cpp',
+                    language: 'cpp',
+                    content: 'int main() { return 0; }',
+                    sampleInput: '10 20',
+                    outputText: 'Sum = 30',
+                    outputError: '',
+                    executionTimeMs: 12
+                }
+            ],
+            includeOutput: true
+        })
+
+        expect(html).toContain('Execution Output — C1.cpp')
+        expect(html).toContain('Execution Output — C2.cpp')
+        expect(html).toContain('Input (stdin):')
+        expect(html).toContain('25')
+        expect(html).toContain('Temperature in fahrenheit = 77.0')
+        expect(html).toContain('10 20')
+        expect(html).toContain('Sum = 30')
+        expect(html).not.toContain('Execution Output — helper.h')
+    })
 })

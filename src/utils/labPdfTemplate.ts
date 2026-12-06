@@ -18,14 +18,18 @@ export interface LabReportFileEntry {
     fileName: string
     language: string
     content: string
+    sampleInput?: string
+    outputText?: string
+    outputError?: string
+    executionTimeMs?: number
 }
 
 export interface LabReportOptions {
     metadata: LabReportMetadata
     files: LabReportFileEntry[]
     includeOutput: boolean
-    outputText: string
-    outputError: string
+    outputText?: string
+    outputError?: string
     executionTimeMs?: number
 }
 
@@ -123,8 +127,41 @@ function highlightLineForPrint(line: string, language: string): string {
     return html
 }
 
+function renderOutputBlock(
+    heading: string,
+    outputText: string,
+    outputError: string,
+    executionTimeMs?: number,
+    sampleInput?: string,
+    nested = false
+): string {
+    const combinedOutput = [outputText.trimEnd(), outputError.trimEnd()].filter(Boolean).join('\n')
+    const trimmedInput = (sampleInput || '').replace(/\r\n/g, '\n').trimEnd()
+
+    return `
+        <section class="output-section${nested ? ' output-section-nested' : ''}">
+            <div class="section-heading">
+                <span>${escapeHtml(heading)}</span>
+                ${executionTimeMs !== undefined ? `<span class="exec-time">Runtime: ${executionTimeMs} ms</span>` : ''}
+            </div>
+            ${trimmedInput ? `
+            <div class="stdin-bar">
+                <span class="stdin-label">Input (stdin):</span>
+                <pre class="stdin-box">${escapeHtml(trimmedInput)}</pre>
+            </div>` : ''}
+            <pre class="output-box">${combinedOutput ? escapeHtml(combinedOutput) : '(No program output recorded)'}</pre>
+        </section>`
+}
+
 export function buildLabReportHtml(options: LabReportOptions): string {
-    const { metadata, files, includeOutput, outputText, outputError, executionTimeMs } = options
+    const { metadata, files, includeOutput, outputText = '', outputError = '', executionTimeMs } = options
+
+    const usesPerFileOutputs = files.some(
+        (f) => f.outputText !== undefined || f.outputError !== undefined || f.sampleInput !== undefined
+    )
+
+    const isHeaderOrDoc = (file: LabReportFileEntry) =>
+        /\.(h|hpp|hh|hxx|txt|md|json|csv)$/i.test(file.fileName) || file.language === 'plaintext'
 
     const filesHtml = files.map((file) => {
         const lines = file.content.split('\n')
@@ -134,28 +171,42 @@ export function buildLabReportHtml(options: LabReportOptions): string {
             })
             .join('')
 
+        const hasOwnOutput = Boolean(
+            (file.outputText && file.outputText.trimEnd()) ||
+            (file.outputError && file.outputError.trimEnd()) ||
+            (file.sampleInput && file.sampleInput.trimEnd())
+        )
+        const shouldRenderPerFileOutput =
+            includeOutput && usesPerFileOutputs && (hasOwnOutput || !isHeaderOrDoc(file))
+
+        const fileOutputHtml = shouldRenderPerFileOutput
+            ? renderOutputBlock(
+                files.length > 1 ? `Execution Output — ${file.fileName}` : 'Execution Output',
+                file.outputText || '',
+                file.outputError || '',
+                file.executionTimeMs,
+                file.sampleInput,
+                true
+            )
+            : ''
+
         return `
-        <section class="file-section">
-            <div class="file-header">
-                <span class="file-name">${escapeHtml(file.fileName)}</span>
-                <span class="file-lang">${escapeHtml(file.language.toUpperCase())} &middot; ${lines.length} lines</span>
-            </div>
-            <table class="code-table" cellspacing="0" cellpadding="0">
-                <tbody>${rowsHtml}</tbody>
-            </table>
-        </section>`
+        <div class="file-group">
+            <section class="file-section">
+                <div class="file-header">
+                    <span class="file-name">${escapeHtml(file.fileName)}</span>
+                    <span class="file-lang">${escapeHtml(file.language.toUpperCase())} &middot; ${lines.length} lines</span>
+                </div>
+                <table class="code-table" cellspacing="0" cellpadding="0">
+                    <tbody>${rowsHtml}</tbody>
+                </table>
+            </section>
+            ${fileOutputHtml}
+        </div>`
     }).join('')
 
-    const combinedOutput = [outputText.trimEnd(), outputError.trimEnd()].filter(Boolean).join('\n')
-    const outputSectionHtml = includeOutput
-        ? `
-        <section class="output-section">
-            <div class="section-heading">
-                <span>Execution Output</span>
-                ${executionTimeMs !== undefined ? `<span class="exec-time">Runtime: ${executionTimeMs} ms</span>` : ''}
-            </div>
-            <pre class="output-box">${combinedOutput ? escapeHtml(combinedOutput) : '(No program output recorded)'}</pre>
-        </section>`
+    const outputSectionHtml = includeOutput && !usesPerFileOutputs
+        ? renderOutputBlock('Execution Output', outputText, outputError, executionTimeMs)
         : ''
 
     return `<!DOCTYPE html>
@@ -232,10 +283,13 @@ export function buildLabReportHtml(options: LabReportOptions): string {
     font-size: 11px;
     color: #334155;
   }
+  .file-group {
+    margin-bottom: 14px;
+  }
   .file-section {
     border: 1px solid #cbd5e1;
     border-radius: 6px;
-    margin-bottom: 14px;
+    margin-bottom: 8px;
     overflow: hidden;
   }
   .file-header {
@@ -293,6 +347,33 @@ export function buildLabReportHtml(options: LabReportOptions): string {
     border-radius: 6px;
     overflow: hidden;
     page-break-inside: avoid;
+  }
+  .output-section-nested {
+    margin-bottom: 12px;
+  }
+  .stdin-bar {
+    background: #172554;
+    border-bottom: 1px solid #1e3a8a;
+    padding: 6px 12px;
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+  }
+  .stdin-label {
+    font-size: 9.5px;
+    font-weight: 700;
+    color: #93c5fd;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    flex-shrink: 0;
+  }
+  .stdin-box {
+    margin: 0;
+    color: #e0f2fe;
+    font-family: 'Consolas', 'Courier New', monospace;
+    font-size: 10px;
+    white-space: pre-wrap;
+    word-break: break-word;
   }
   .section-heading {
     background: #1e293b;

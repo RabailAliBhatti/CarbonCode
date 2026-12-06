@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import { FileTab } from './TabBar'
 import { buildLabReportHtml } from '../utils/labPdfTemplate'
 import { encodeStealthPdfRef, ExportWatermarkPayload, sha256Hex } from '../utils/exportWatermark'
@@ -17,7 +17,22 @@ interface LabReportModalProps {
     tabs: FileTab[]
     activeTabId: string | null
     compilationResult: CompilationResult | null
+    outputsByTab?: Record<string, CompilationResult>
+    rootPath?: string | null
+    cppStandard?: string
+    cStandard?: string
 }
+
+interface FileOutputEntry {
+    sampleInput: string
+    outputText: string
+    outputError: string
+    executionTimeMs?: number
+}
+
+const isRunnableTab = (tab: FileTab) =>
+    ['c', 'cpp', 'java', 'python'].includes(tab.language) &&
+    !/\.(h|hpp|hh|hxx)$/i.test(tab.fileName)
 
 const PROFILE_STORAGE_KEY = 'carboncode:lab-profile'
 
@@ -26,7 +41,11 @@ export const LabReportModal: React.FC<LabReportModalProps> = ({
     onClose,
     tabs,
     activeTabId,
-    compilationResult
+    compilationResult,
+    outputsByTab = {},
+    rootPath,
+    cppStandard,
+    cStandard
 }) => {
     const [studentName, setStudentName] = useState('')
     const [rollNumber, setRollNumber] = useState('')
@@ -36,12 +55,23 @@ export const LabReportModal: React.FC<LabReportModalProps> = ({
     const [objective, setObjective] = useState('')
     const [includeOutput, setIncludeOutput] = useState(true)
     const [selectedTabIds, setSelectedTabIds] = useState<string[]>([])
+    const [fileOutputs, setFileOutputs] = useState<Record<string, FileOutputEntry>>({})
+    const [expandedTabIds, setExpandedTabIds] = useState<Record<string, boolean>>({})
+    const [runningTabIds, setRunningTabIds] = useState<Record<string, boolean>>({})
+    const [isRunningAll, setIsRunningAll] = useState(false)
     const [isExporting, setIsExporting] = useState(false)
     const [exportError, setExportError] = useState<string | null>(null)
     const [exportedPath, setExportedPath] = useState<string | null>(null)
+    const wasOpenRef = useRef(false)
 
     useEffect(() => {
-        if (!isOpen) return
+        if (!isOpen) {
+            wasOpenRef.current = false
+            return
+        }
+        if (wasOpenRef.current) return
+        wasOpenRef.current = true
+
         setExportError(null)
         setExportedPath(null)
 
@@ -62,6 +92,20 @@ export const LabReportModal: React.FC<LabReportModalProps> = ({
             setStudentName((prev) => prev || name || '')
         }).catch(() => { })
 
+        // Pre-populate per-tab recorded execution outputs
+        const initialOutputs: Record<string, FileOutputEntry> = {}
+        for (const t of tabs) {
+            const recorded = outputsByTab[t.id] || (t.id === activeTabId ? compilationResult : null)
+            initialOutputs[t.id] = {
+                sampleInput: '',
+                outputText: recorded?.output || '',
+                outputError: recorded?.error || '',
+                executionTimeMs: recorded?.executionTime
+            }
+        }
+        setFileOutputs(initialOutputs)
+        setExpandedTabIds({})
+
         // Default selection to active tab (or first tab)
         const active = tabs.find((t) => t.id === activeTabId) || tabs[0]
         if (active) {
@@ -71,7 +115,7 @@ export const LabReportModal: React.FC<LabReportModalProps> = ({
             setSelectedTabIds([])
             setLabTitle('Lab Submission')
         }
-    }, [isOpen, activeTabId, tabs])
+    }, [isOpen, activeTabId, tabs, outputsByTab, compilationResult])
 
     if (!isOpen) return null
 
@@ -79,6 +123,85 @@ export const LabReportModal: React.FC<LabReportModalProps> = ({
         setSelectedTabIds((prev) =>
             prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
         )
+    }
+
+    const updateFileOutput = (tabId: string, patch: Partial<FileOutputEntry>) => {
+        setFileOutputs((prev) => {
+            const existing = prev[tabId] || { sampleInput: '', outputText: '', outputError: '' }
+            return {
+                ...prev,
+                [tabId]: { ...existing, ...patch }
+            }
+        })
+    }
+
+    const runAndCaptureTab = async (tab: FileTab) => {
+        if (!isRunnableTab(tab) || !window.electronAPI?.runTestCasesBatch) return
+        const entry = fileOutputs[tab.id] || { sampleInput: '', outputText: '', outputError: '' }
+        setRunningTabIds((prev) => ({ ...prev, [tab.id]: true }))
+        setExpandedTabIds((prev) => ({ ...prev, [tab.id]: true }))
+
+        try {
+            const batch = await window.electronAPI.runTestCasesBatch({
+                language: tab.language,
+                code: tab.content,
+                filePath: tab.filePath,
+                rootPath,
+                cppStandard,
+                cStandard,
+                testCases: [
+                    {
+                        id: tab.id,
+                        name: tab.fileName,
+                        input: entry.sampleInput || ''
+                    }
+                ],
+                timeoutMs: 5000
+            })
+
+            if (!batch) {
+                updateFileOutput(tab.id, { outputError: 'Could not run file for output capture.' })
+                return
+            }
+
+            if (!batch.compileSuccess) {
+                updateFileOutput(tab.id, {
+                    outputText: '',
+                    outputError: batch.compileError || 'Compilation failed.',
+                    executionTimeMs: batch.compileTimeMs
+                })
+                return
+            }
+
+            const raw = batch.results.find((r) => r.id === tab.id) || batch.results[0]
+            if (raw) {
+                const errText = raw.timedOut
+                    ? [raw.stderr, '[Timed out after 5s — enter required inputs above or check loops]'].filter(Boolean).join('\n')
+                    : raw.stderr
+                updateFileOutput(tab.id, {
+                    outputText: raw.stdout || '',
+                    outputError: errText || '',
+                    executionTimeMs: raw.executionTimeMs
+                })
+            }
+        } catch (err: any) {
+            updateFileOutput(tab.id, { outputError: err?.message || 'Execution failed.' })
+        } finally {
+            setRunningTabIds((prev) => ({ ...prev, [tab.id]: false }))
+        }
+    }
+
+    const handleRunAllSelected = async () => {
+        const runnableSelected = tabs.filter((t) => selectedTabIds.includes(t.id) && isRunnableTab(t))
+        if (runnableSelected.length === 0 || isRunningAll) return
+        setIsRunningAll(true)
+        try {
+            for (const tab of runnableSelected) {
+                await runAndCaptureTab(tab)
+            }
+        } finally {
+            setIsRunningAll(false)
+        }
     }
 
     const handleExportPdf = async () => {
@@ -134,11 +257,18 @@ export const LabReportModal: React.FC<LabReportModalProps> = ({
                     objective,
                     dateStr
                 },
-                files: chosenTabs.map((t) => ({
-                    fileName: t.fileName,
-                    language: t.language,
-                    content: t.content
-                })),
+                files: chosenTabs.map((t) => {
+                    const entry = fileOutputs[t.id]
+                    return {
+                        fileName: t.fileName,
+                        language: t.language,
+                        content: t.content,
+                        sampleInput: entry?.sampleInput || '',
+                        outputText: entry?.outputText || '',
+                        outputError: entry?.outputError || '',
+                        executionTimeMs: entry?.executionTimeMs
+                    }
+                }),
                 includeOutput,
                 outputText: compilationResult?.output || '',
                 outputError: compilationResult?.error || '',
@@ -179,7 +309,7 @@ export const LabReportModal: React.FC<LabReportModalProps> = ({
 
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 animate-fade-in">
-            <div className="bg-carbon-surface border border-carbon-border rounded-xl shadow-2xl max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden">
+            <div className="bg-carbon-surface border border-carbon-border rounded-xl shadow-2xl max-w-3xl w-full max-h-[92vh] flex flex-col overflow-hidden">
                 {/* Header */}
                 <div className="px-5 py-3.5 border-b border-carbon-border flex items-center justify-between bg-carbon-secondary/50">
                     <div className="flex items-center gap-2.5">
@@ -274,51 +404,145 @@ export const LabReportModal: React.FC<LabReportModalProps> = ({
                         />
                     </div>
 
-                    {/* Open Files Selection */}
+                    {/* Open Files Selection & Per-File Input/Output */}
                     <div>
-                        <div className="flex items-center justify-between mb-1.5">
-                            <label className="text-carbon-text-secondary font-medium">Files to Include ({selectedTabIds.length}/{tabs.length})</label>
-                            {tabs.length > 1 && (
-                                <button
-                                    type="button"
-                                    onClick={() => setSelectedTabIds(selectedTabIds.length === tabs.length ? [] : tabs.map((t) => t.id))}
-                                    className="text-[11px] text-carbon-accent hover:underline"
-                                >
-                                    {selectedTabIds.length === tabs.length ? 'Deselect All' : 'Select All Open Tabs'}
-                                </button>
-                            )}
+                        <div className="flex items-center justify-between mb-1.5 gap-2 flex-wrap">
+                            <label className="text-carbon-text-secondary font-medium">
+                                Files &amp; Per-File Output ({selectedTabIds.length}/{tabs.length})
+                            </label>
+                            <div className="flex items-center gap-3">
+                                {includeOutput && tabs.some((t) => selectedTabIds.includes(t.id) && isRunnableTab(t)) && (
+                                    <button
+                                        type="button"
+                                        onClick={handleRunAllSelected}
+                                        disabled={isRunningAll}
+                                        className="px-2.5 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-[11px] disabled:opacity-50 transition-colors"
+                                    >
+                                        {isRunningAll ? 'Running Selected...' : '▶ Run All Selected'}
+                                    </button>
+                                )}
+                                {tabs.length > 1 && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setSelectedTabIds(selectedTabIds.length === tabs.length ? [] : tabs.map((t) => t.id))}
+                                        className="text-[11px] text-carbon-accent hover:underline"
+                                    >
+                                        {selectedTabIds.length === tabs.length ? 'Deselect All' : 'Select All Open Tabs'}
+                                    </button>
+                                )}
+                            </div>
                         </div>
-                        <div className="max-h-32 overflow-y-auto border border-carbon-border rounded-lg bg-carbon-bg/50 divide-y divide-carbon-border/50">
-                            {tabs.map((tab) => (
-                                <label
-                                    key={tab.id}
-                                    className="flex items-center justify-between px-3 py-2 cursor-pointer hover:bg-carbon-elevated/50"
-                                >
-                                    <div className="flex items-center gap-2">
-                                        <input
-                                            type="checkbox"
-                                            checked={selectedTabIds.includes(tab.id)}
-                                            onChange={() => toggleTab(tab.id)}
-                                            className="accent-carbon-accent rounded cursor-pointer"
-                                        />
-                                        <span className="font-mono text-carbon-text-primary">{tab.fileName}</span>
+                        <div className="max-h-64 overflow-y-auto border border-carbon-border rounded-lg bg-carbon-bg/50 divide-y divide-carbon-border/50">
+                            {tabs.map((tab) => {
+                                const isChecked = selectedTabIds.includes(tab.id)
+                                const entry = fileOutputs[tab.id] || { sampleInput: '', outputText: '', outputError: '' }
+                                const hasOutput = Boolean(entry.outputText.trim() || entry.outputError.trim())
+                                const isExpanded = !!expandedTabIds[tab.id]
+                                const isRunningThis = !!runningTabIds[tab.id]
+                                const runnable = isRunnableTab(tab)
+
+                                return (
+                                    <div key={tab.id} className="bg-carbon-bg/30">
+                                        <div className="flex items-center justify-between px-3 py-2 hover:bg-carbon-elevated/50 gap-2">
+                                            <label className="flex items-center gap-2 cursor-pointer min-w-0">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={isChecked}
+                                                    onChange={() => toggleTab(tab.id)}
+                                                    className="accent-carbon-accent rounded cursor-pointer shrink-0"
+                                                />
+                                                <span className="font-mono text-carbon-text-primary truncate">{tab.fileName}</span>
+                                                <span className="text-[10px] uppercase font-mono text-carbon-text-muted shrink-0">
+                                                    {tab.language} &middot; {tab.content.split('\n').length} ln
+                                                </span>
+                                            </label>
+
+                                            <div className="flex items-center gap-2 shrink-0">
+                                                {includeOutput && runnable && (
+                                                    <>
+                                                        <span
+                                                            className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${
+                                                                hasOutput
+                                                                    ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                                                                    : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+                                                            }`}
+                                                        >
+                                                            {hasOutput ? 'Output Ready' : 'No Output'}
+                                                        </span>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                                setExpandedTabIds((prev) => ({ ...prev, [tab.id]: !isExpanded }))
+                                                            }
+                                                            className="text-[11px] text-carbon-accent hover:underline"
+                                                        >
+                                                            {isExpanded ? 'Hide I/O' : 'Input / Output'}
+                                                        </button>
+                                                    </>
+                                                )}
+                                            </div>
+                                        </div>
+
+                                        {includeOutput && runnable && isExpanded && (
+                                            <div className="px-3 pb-3 pt-1.5 bg-carbon-bg/60 border-t border-carbon-border/40 space-y-2">
+                                                <div className="flex items-end gap-2">
+                                                    <div className="flex-1">
+                                                        <label className="block text-[10px] uppercase tracking-wider text-carbon-text-muted mb-1">
+                                                            Sample Input (stdin, optional)
+                                                        </label>
+                                                        <textarea
+                                                            rows={2}
+                                                            value={entry.sampleInput}
+                                                            onChange={(e) => updateFileOutput(tab.id, { sampleInput: e.target.value })}
+                                                            placeholder="e.g. 25 (values typed into cin / input())"
+                                                            className="w-full bg-carbon-surface border border-carbon-border rounded px-2 py-1 text-[11px] font-mono text-carbon-text-primary focus:border-carbon-accent outline-none resize-y"
+                                                        />
+                                                    </div>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => void runAndCaptureTab(tab)}
+                                                        disabled={isRunningThis || isRunningAll}
+                                                        className="px-2.5 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold disabled:opacity-50 shrink-0 transition-colors"
+                                                    >
+                                                        {isRunningThis ? 'Running...' : '▶ Run & Capture'}
+                                                    </button>
+                                                </div>
+
+                                                <div>
+                                                    <label className="block text-[10px] uppercase tracking-wider text-carbon-text-muted mb-1">
+                                                        Execution Output for {tab.fileName} (auto-captured or editable)
+                                                    </label>
+                                                    <textarea
+                                                        rows={3}
+                                                        value={
+                                                            entry.outputError && !entry.outputText
+                                                                ? entry.outputError
+                                                                : entry.outputText
+                                                        }
+                                                        onChange={(e) =>
+                                                            updateFileOutput(tab.id, {
+                                                                outputText: e.target.value,
+                                                                outputError: ''
+                                                            })
+                                                        }
+                                                        placeholder="Click 'Run & Capture' above or paste console output here..."
+                                                        className="w-full bg-carbon-surface border border-carbon-border rounded px-2 py-1 text-[11px] font-mono text-carbon-text-primary focus:border-carbon-accent outline-none resize-y"
+                                                    />
+                                                </div>
+                                            </div>
+                                        )}
                                     </div>
-                                    <span className="text-[10px] uppercase font-mono text-carbon-text-muted">
-                                        {tab.language} &middot; {tab.content.split('\n').length} ln
-                                    </span>
-                                </label>
-                            ))}
+                                )
+                            })}
                         </div>
                     </div>
 
                     {/* Console Output Toggle */}
                     <label className="flex items-center justify-between p-2.5 rounded-lg border border-carbon-border bg-carbon-bg/40 cursor-pointer">
                         <div>
-                            <span className="font-medium text-carbon-text-primary block">Include Console Execution Output</span>
+                            <span className="font-medium text-carbon-text-primary block">Include Per-File Execution Output</span>
                             <span className="text-[11px] text-carbon-text-muted">
-                                {compilationResult?.output || compilationResult?.error
-                                    ? 'Captures latest program output and runtime below the code.'
-                                    : 'No recent output recorded yet (run code first to populate output).'}
+                                Attaches each selected file&apos;s recorded or captured console output (and sample inputs) under its code.
                             </span>
                         </div>
                         <input

@@ -148,6 +148,13 @@ function App() {
         compileTime?: number
         executionTime?: number
     } | null>(null)
+    const [outputsByTab, setOutputsByTab] = useState<Record<string, {
+        success: boolean
+        output: string
+        error: string
+        compileTime?: number
+        executionTime?: number
+    }>>({})
     const [parsedErrors, setParsedErrors] = useState<CompileError[]>([])
 
     // UI state
@@ -193,8 +200,19 @@ function App() {
     const activeTabRef = useRef(activeTab)
     activeTabRef.current = activeTab
     const runningTabIdRef = useRef<string | null>(null)
+    const lastOutputTabIdRef = useRef<string | null>(null)
     const runSequenceRef = useRef<number>(0)
     const outputDismissedRef = useRef<boolean>(false)
+
+    // Sync latest compilation/execution output into per-tab history for multi-file Lab PDF exports
+    useEffect(() => {
+        const targetId = lastOutputTabIdRef.current
+        if (!compilationResult || !targetId) return
+        setOutputsByTab(prev => ({
+            ...prev,
+            [targetId]: compilationResult
+        }))
+    }, [compilationResult])
 
     // High-performance stream buffer for stdout/stderr to prevent UI freeze on high throughput
     const pendingStdoutRef = useRef<string>('')
@@ -964,6 +982,7 @@ function App() {
         const currentRunSeq = ++runSequenceRef.current
         outputDismissedRef.current = false
         runningTabIdRef.current = activeTab.id
+        lastOutputTabIdRef.current = activeTab.id
         // Welcome screen logic handled by effect, but we can ensure it's hidden if running (should already be)
 
         const currentCode = editorRef.current?.getValue() || activeTab.content
@@ -1058,6 +1077,12 @@ function App() {
         if (tabId === activeTabId || tabId === runningTabIdRef.current || tabs.length <= 1) {
             destroyRunningOutput()
         }
+        setOutputsByTab(prev => {
+            if (!prev[tabId]) return prev
+            const next = { ...prev }
+            delete next[tabId]
+            return next
+        })
         await closeTab(tabId)
         return true
     }, [tabs, activeTabId, markTabSaved, closeTab, destroyRunningOutput])
@@ -1764,6 +1789,10 @@ function App() {
                         tabs={tabs}
                         activeTabId={activeTabId}
                         compilationResult={compilationResult}
+                        outputsByTab={outputsByTab}
+                        rootPath={rootPath}
+                        cppStandard={settings.cppStandard}
+                        cStandard={settings.cStandard}
                     />
                 </Suspense>
             )}
