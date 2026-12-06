@@ -75,13 +75,15 @@
           "cc",
           "cxx"
         ],
-        "name": "C++ Source File",
+        "name": "CarbonCode.cpp",
+        "description": "C++ Source File",
         "role": "Editor",
         "icon": "public/icon.ico"
       },
       {
         "ext": "c",
-        "name": "C Source File",
+        "name": "CarbonCode.c",
+        "description": "C Source File",
         "role": "Editor",
         "icon": "public/icon.ico"
       },
@@ -92,19 +94,22 @@
           "hh",
           "hxx"
         ],
-        "name": "C/C++ Header File",
+        "name": "CarbonCode.h",
+        "description": "C/C++ Header File",
         "role": "Editor",
         "icon": "public/icon.ico"
       },
       {
         "ext": "java",
-        "name": "Java Source File",
+        "name": "CarbonCode.java",
+        "description": "Java Source File",
         "role": "Editor",
         "icon": "public/icon.ico"
       },
       {
         "ext": "py",
-        "name": "Python Source File",
+        "name": "CarbonCode.py",
+        "description": "Python Source File",
         "role": "Editor",
         "icon": "public/icon.ico"
       }
