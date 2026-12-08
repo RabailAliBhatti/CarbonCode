@@ -19,19 +19,84 @@ export interface UpdateInfo {
     downloadUrl?: string
     downloadPercent?: number
     errorMessage?: string
+    updateRequired?: boolean
+}
+
+interface RequiredUpdateState {
+    requiredVersion: string
+    downloadUrl?: string
+    releaseNotes?: string
 }
 
 let currentStatus: UpdateInfo = {
     status: 'up-to-date',
-    currentVersion: app.getVersion()
+    currentVersion: app.getVersion(),
+    updateRequired: false
 }
 
 let downloadedInstallerPath: string | null = null
 let isDownloading = false
 let mainWindowRef: BrowserWindow | null = null
 
+function getRequiredUpdatePath(): string {
+    return path.join(app.getPath('userData'), 'required-update.json')
+}
+
+function readRequiredUpdate(): RequiredUpdateState | null {
+    try {
+        const p = getRequiredUpdatePath()
+        if (fs.existsSync(p)) {
+            return JSON.parse(fs.readFileSync(p, 'utf-8')) as RequiredUpdateState
+        }
+    } catch { }
+    return null
+}
+
+function writeRequiredUpdate(state: RequiredUpdateState): void {
+    try {
+        const p = getRequiredUpdatePath()
+        fs.mkdirSync(path.dirname(p), { recursive: true })
+        fs.writeFileSync(p, JSON.stringify(state, null, 2), 'utf-8')
+    } catch { }
+}
+
+function clearRequiredUpdate(): void {
+    try {
+        const p = getRequiredUpdatePath()
+        if (fs.existsSync(p)) {
+            fs.unlinkSync(p)
+        }
+    } catch { }
+}
+
+export function shouldEnforceUpdate(requiredVersion: string | null | undefined, currentVersion: string): boolean {
+    if (!requiredVersion) return false
+    return isNewerVersion(requiredVersion, currentVersion)
+}
+
+export function isUpdateMandatoryActive(): boolean {
+    if (currentStatus.updateRequired) return true
+    const saved = readRequiredUpdate()
+    return Boolean(saved && shouldEnforceUpdate(saved.requiredVersion, app.getVersion()))
+}
+
 export function initUpdater(window: BrowserWindow): void {
     mainWindowRef = window
+
+    // Enforce cached mandatory update immediately on boot before user starts coding
+    const savedRequired = readRequiredUpdate()
+    if (savedRequired && shouldEnforceUpdate(savedRequired.requiredVersion, app.getVersion())) {
+        currentStatus = {
+            status: 'update-available',
+            currentVersion: app.getVersion(),
+            newVersion: savedRequired.requiredVersion,
+            downloadUrl: savedRequired.downloadUrl,
+            releaseNotes: savedRequired.releaseNotes,
+            updateRequired: true
+        }
+    } else if (savedRequired) {
+        clearRequiredUpdate()
+    }
 
     // Register IPC handlers
     ipcMain.handle('updater:check', async (_, manual?: boolean) => {
@@ -50,15 +115,15 @@ export function initUpdater(window: BrowserWindow): void {
         return currentStatus
     })
 
-    // Automatic silent check 10 seconds after launch
+    // Check soon after launch (2s) so outdated builds lock promptly
     setTimeout(() => {
         checkForUpdates(false).catch(() => {})
-    }, 10000)
+    }, 2000)
 
-    // Check periodically every 4 hours
+    // Re-check periodically every 30 minutes
     setInterval(() => {
         checkForUpdates(false).catch(() => {})
-    }, 4 * 60 * 60 * 1000)
+    }, 30 * 60 * 1000)
 }
 
 function broadcastStatus(info: Partial<UpdateInfo>): void {
@@ -123,7 +188,26 @@ export function selectInstallerAsset(assets: ReleaseAsset[], isBundledMinGW: boo
 
 // Fetch latest release from GitHub API
 export async function checkForUpdates(manual: boolean = false): Promise<UpdateInfo> {
-    broadcastStatus({ status: 'checking', errorMessage: undefined })
+    const keepRequiredLock = isUpdateMandatoryActive()
+    broadcastStatus({ status: 'checking', errorMessage: undefined, updateRequired: keepRequiredLock })
+
+    const fallbackLockedOrStatus = (fallback: UpdateInfo): UpdateInfo => {
+        const saved = readRequiredUpdate()
+        if (saved && shouldEnforceUpdate(saved.requiredVersion, app.getVersion())) {
+            const locked: UpdateInfo = {
+                status: 'update-available',
+                currentVersion: app.getVersion(),
+                newVersion: saved.requiredVersion,
+                downloadUrl: saved.downloadUrl,
+                releaseNotes: saved.releaseNotes,
+                updateRequired: true
+            }
+            broadcastStatus(locked)
+            return locked
+        }
+        broadcastStatus(fallback)
+        return fallback
+    }
 
     return new Promise((resolve) => {
         const options: https.RequestOptions = {
@@ -138,23 +222,21 @@ export async function checkForUpdates(manual: boolean = false): Promise<UpdateIn
 
         const req = https.get(options, (res) => {
             if (res.statusCode === 404) {
-                const info: UpdateInfo = {
+                resolve(fallbackLockedOrStatus({
                     status: 'up-to-date',
-                    currentVersion: app.getVersion()
-                }
-                broadcastStatus(info)
-                resolve(info)
+                    currentVersion: app.getVersion(),
+                    updateRequired: false
+                }))
                 return
             }
 
             if (res.statusCode !== 200) {
-                const info: UpdateInfo = {
+                resolve(fallbackLockedOrStatus({
                     status: 'error',
                     currentVersion: app.getVersion(),
-                    errorMessage: `GitHub returned status ${res.statusCode}`
-                }
-                broadcastStatus(info)
-                resolve(info)
+                    errorMessage: `GitHub returned status ${res.statusCode}`,
+                    updateRequired: keepRequiredLock
+                }))
                 return
             }
 
@@ -175,62 +257,69 @@ export async function checkForUpdates(manual: boolean = false): Promise<UpdateIn
                         if (!installerAsset) {
                             const info: UpdateInfo = {
                                 status: 'up-to-date',
-                                currentVersion: app.getVersion()
+                                currentVersion: app.getVersion(),
+                                updateRequired: false
                             }
                             broadcastStatus(info)
                             resolve(info)
                             return
                         }
 
+                        writeRequiredUpdate({
+                            requiredVersion: tagName,
+                            downloadUrl: installerAsset.browser_download_url,
+                            releaseNotes: release.body || ''
+                        })
+
                         const info: UpdateInfo = {
                             status: 'update-available',
                             currentVersion: app.getVersion(),
                             newVersion: tagName,
                             releaseNotes: release.body || '',
-                            downloadUrl: installerAsset.browser_download_url
+                            downloadUrl: installerAsset.browser_download_url,
+                            updateRequired: true
                         }
                         broadcastStatus(info)
                         resolve(info)
                     } else {
+                        clearRequiredUpdate()
                         const info: UpdateInfo = {
                             status: 'up-to-date',
                             currentVersion: app.getVersion(),
-                            newVersion: tagName
+                            newVersion: tagName,
+                            updateRequired: false
                         }
                         broadcastStatus(info)
                         resolve(info)
                     }
                 } catch (e: any) {
-                    const info: UpdateInfo = {
+                    resolve(fallbackLockedOrStatus({
                         status: 'error',
                         currentVersion: app.getVersion(),
-                        errorMessage: `Failed to parse release data: ${e.message}`
-                    }
-                    broadcastStatus(info)
-                    resolve(info)
+                        errorMessage: `Failed to parse release data: ${e.message}`,
+                        updateRequired: keepRequiredLock
+                    }))
                 }
             })
         })
 
         req.on('error', (err) => {
-            const info: UpdateInfo = {
+            resolve(fallbackLockedOrStatus({
                 status: manual ? 'error' : 'up-to-date',
                 currentVersion: app.getVersion(),
-                errorMessage: err.message
-            }
-            broadcastStatus(info)
-            resolve(info)
+                errorMessage: err.message,
+                updateRequired: keepRequiredLock
+            }))
         })
 
         req.on('timeout', () => {
             req.destroy()
-            const info: UpdateInfo = {
+            resolve(fallbackLockedOrStatus({
                 status: manual ? 'error' : 'up-to-date',
                 currentVersion: app.getVersion(),
-                errorMessage: 'Connection timed out while checking for updates'
-            }
-            broadcastStatus(info)
-            resolve(info)
+                errorMessage: 'Connection timed out while checking for updates',
+                updateRequired: keepRequiredLock
+            }))
         })
     })
 }

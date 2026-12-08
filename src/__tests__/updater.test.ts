@@ -10,7 +10,7 @@ vi.mock('electron', () => ({
     shell: { showItemInFolder: vi.fn() }
 }))
 
-import { isNewerVersion, selectInstallerAsset, type ReleaseAsset } from '../../electron/updater'
+import { isNewerVersion, selectInstallerAsset, shouldEnforceUpdate, type ReleaseAsset } from '../../electron/updater'
 
 const makeAsset = (name: string): ReleaseAsset => ({
     name,
@@ -73,6 +73,19 @@ describe('Auto-Updater Helpers', () => {
             ]
 
             expect(selectInstallerAsset(assets, false)?.name).toBe('CarbonCode-Setup-4.4.0.exe')
+        })
+    })
+
+    describe('shouldEnforceUpdate', () => {
+        it('enforces update lock when required version is newer than installed version', () => {
+            expect(shouldEnforceUpdate('v4.5.0', '4.4.1')).toBe(true)
+            expect(shouldEnforceUpdate('4.4.2', '4.4.1')).toBe(true)
+        })
+
+        it('clears lock when installed version matches or exceeds required version', () => {
+            expect(shouldEnforceUpdate('v4.4.1', '4.4.1')).toBe(false)
+            expect(shouldEnforceUpdate('4.4.0', '4.4.1')).toBe(false)
+            expect(shouldEnforceUpdate(null, '4.4.1')).toBe(false)
         })
     })
 })

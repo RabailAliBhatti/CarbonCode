@@ -7,7 +7,7 @@ import { detectCompiler, detectJavaRuntime, detectPython, compileCode, compileCC
 import { getDebugger, DebugState } from './debugger'
 import { runCppcheckAnalysis, AnalyzeRequest } from './analyzer'
 import * as analytics from './analytics'
-import { initUpdater } from './updater'
+import { initUpdater, isUpdateMandatoryActive } from './updater'
 import { extractLaunchTargets, type LaunchTargets } from './launchArgs'
 
 // Set app name BEFORE anything else for Windows taskbar
@@ -791,6 +791,9 @@ ipcMain.handle('export:pdf-lab-report', async (_, payload: {
     author: string
     traceToken: string
 }) => {
+    if (isUpdateMandatoryActive()) {
+        return { success: false, error: 'Update required: Please install the latest version of CarbonCode to continue.' }
+    }
     const { canceled, filePath: outPath } = await dialog.showSaveDialog({
         title: 'Export Lab Submission PDF',
         defaultPath: payload.suggestedFileName || 'Lab-Report.pdf',
@@ -876,6 +879,13 @@ ipcMain.handle('export:save-png', async (_, payload: { bytes: Uint8Array; sugges
 
 // Start interactive process
 ipcMain.handle('process:start', async (_, requestOrCode: RunRequest | string, legacyCppStandard?: string) => {
+    if (isUpdateMandatoryActive()) {
+        return {
+            success: false,
+            error: 'Update required: Please download and install the latest version of CarbonCode to continue.'
+        }
+    }
+
     const request: RunRequest = typeof requestOrCode === 'string'
         ? { language: 'cpp', code: requestOrCode, cppStandard: legacyCppStandard }
         : requestOrCode
@@ -1216,6 +1226,13 @@ ipcMain.handle('process:start', async (_, requestOrCode: RunRequest | string, le
 
 // Run automated test cases batch
 ipcMain.handle('tests:run-batch', async (_, request: TestCaseRunRequest) => {
+    if (isUpdateMandatoryActive()) {
+        return {
+            compileSuccess: false,
+            compileError: 'Update required: Please download and install the latest version of CarbonCode to continue.',
+            results: []
+        }
+    }
     return runTestCasesBatch(request)
 })
 
@@ -1459,6 +1476,12 @@ debugService.on('stderr', (data: string) => {
 })
 
 ipcMain.handle('debugger:start', async (_, code: string, breakpoints: { line: number }[], language?: 'c' | 'cpp', filePath?: string, rootPath?: string) => {
+    if (isUpdateMandatoryActive()) {
+        return {
+            success: false,
+            error: 'Update required: Please download and install the latest version of CarbonCode to continue.'
+        }
+    }
     analytics.trackDebugStarted(language || 'cpp')
     return await debugService.start(code, breakpoints, language, filePath, rootPath)
 })

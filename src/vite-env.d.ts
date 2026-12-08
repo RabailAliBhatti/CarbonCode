@@ -189,11 +189,11 @@ declare global {
             onSessionDiscard: (callback: () => void) => () => void
             consumeLaunchPaths?: () => Promise<{ files: string[]; folders: string[] }>
             onOpenPaths?: (callback: (targets: { files: string[]; folders: string[] }) => void) => () => void
-            checkForUpdates: (manual?: boolean) => Promise<{ status: string; currentVersion: string; newVersion?: string; releaseNotes?: string; downloadUrl?: string; errorMessage?: string }>
+            checkForUpdates: (manual?: boolean) => Promise<{ status: string; currentVersion: string; newVersion?: string; releaseNotes?: string; downloadUrl?: string; errorMessage?: string; updateRequired?: boolean }>
             downloadUpdate: (customUrl?: string) => Promise<boolean>
             installUpdate: () => Promise<boolean>
-            getUpdateStatus: () => Promise<{ status: string; currentVersion: string; newVersion?: string; releaseNotes?: string; downloadUrl?: string; downloadPercent?: number; errorMessage?: string }>
-            onUpdateStatus: (callback: (info: { status: string; currentVersion: string; newVersion?: string; releaseNotes?: string; downloadUrl?: string; downloadPercent?: number; errorMessage?: string }) => void) => () => void
+            getUpdateStatus: () => Promise<{ status: string; currentVersion: string; newVersion?: string; releaseNotes?: string; downloadUrl?: string; downloadPercent?: number; errorMessage?: string; updateRequired?: boolean }>
+            onUpdateStatus: (callback: (info: { status: string; currentVersion: string; newVersion?: string; releaseNotes?: string; downloadUrl?: string; downloadPercent?: number; errorMessage?: string; updateRequired?: boolean }) => void) => () => void
         }
     }
 }
