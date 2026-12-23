@@ -48,4 +48,46 @@ int a = 1, b(2);`
         const greetingMembers = getCppMemberSuggestions('greeting', vars)
         expect(greetingMembers.some((m) => m.name === 'find')).toBe(true)
     })
+
+    it('extracts struct fields and suggests them for variables and array elements (customers[i].)', () => {
+        const code = `#include <iostream>
+#include <fstream>
+#include <string>
+#include <vector>
+using namespace std;
+
+struct Customer {
+    int id;
+    string name;
+    int balance;
+    void printSummary() {
+        cout << id << " " << name << endl;
+    }
+};
+
+int main() {
+    Customer customers[100];
+    vector<Customer> vipList;
+    ifstream input("points.txt");
+    return 0;
+}`
+        const vars = extractCppVariables(code)
+        const arrayElemMembers = getCppMemberSuggestions('customers', vars, code, true)
+        expect(arrayElemMembers.map((m) => m.name)).toEqual(
+            expect.arrayContaining(['id', 'name', 'balance', 'printSummary'])
+        )
+
+        const vectorMembers = getCppMemberSuggestions('vipList', vars, code, false)
+        expect(vectorMembers.some((m) => m.name === 'push_back')).toBe(true)
+        expect(vectorMembers.some((m) => m.name === 'size')).toBe(true)
+
+        const vectorElemMembers = getCppMemberSuggestions('vipList', vars, code, true)
+        expect(vectorElemMembers.map((m) => m.name)).toEqual(
+            expect.arrayContaining(['id', 'name', 'balance'])
+        )
+
+        const streamMembers = getCppMemberSuggestions('input', vars, code, false)
+        expect(streamMembers.some((m) => m.name === 'is_open')).toBe(true)
+        expect(streamMembers.some((m) => m.name === 'close')).toBe(true)
+    })
 })

@@ -13,6 +13,23 @@ export interface CppMemberItem {
 
 const STRING_TYPE_REGEX = /^(?:std::)?(?:u8|u16|u32|w)?string(?:_view)?$/i
 const STREAM_TYPE_REGEX = /^(?:std::)?(?:i|o|io)?(?:f|string)?stream$/i
+const VECTOR_TYPE_REGEX = /^(?:std::)?vector\s*<(.+)>$/i
+
+const STD_VECTOR_MEMBERS: CppMemberItem[] = [
+    { name: 'push_back', snippet: 'push_back(${1:val})', detail: 'void push_back(const T& val)', documentation: 'Appends an element to the end of the vector.', kind: 'method' },
+    { name: 'pop_back', snippet: 'pop_back()', detail: 'void pop_back()', documentation: 'Removes the last element of the vector.', kind: 'method' },
+    { name: 'size', snippet: 'size()', detail: 'size_t size() const', documentation: 'Returns the number of elements in the vector.', kind: 'method' },
+    { name: 'empty', snippet: 'empty()', detail: 'bool empty() const', documentation: 'Returns true if the vector has no elements.', kind: 'method' },
+    { name: 'clear', snippet: 'clear()', detail: 'void clear()', documentation: 'Removes all elements from the vector.', kind: 'method' },
+    { name: 'front', snippet: 'front()', detail: 'T& front()', documentation: 'Returns a reference to the first element.', kind: 'method' },
+    { name: 'back', snippet: 'back()', detail: 'T& back()', documentation: 'Returns a reference to the last element.', kind: 'method' },
+    { name: 'at', snippet: 'at(${1:index})', detail: 'T& at(size_t index)', documentation: 'Returns element at index with bounds checking.', kind: 'method' },
+    { name: 'resize', snippet: 'resize(${1:n})', detail: 'void resize(size_t n)', documentation: 'Resizes the vector to contain n elements.', kind: 'method' },
+    { name: 'reserve', snippet: 'reserve(${1:n})', detail: 'void reserve(size_t n)', documentation: 'Requests that the vector capacity be at least enough to contain n elements.', kind: 'method' },
+    { name: 'begin', snippet: 'begin()', detail: 'iterator begin()', documentation: 'Returns an iterator to the first element.', kind: 'method' },
+    { name: 'end', snippet: 'end()', detail: 'iterator end()', documentation: 'Returns an iterator past the last element.', kind: 'method' },
+    { name: 'emplace_back', snippet: 'emplace_back(${1:args})', detail: 'void emplace_back(Args&&... args)', documentation: 'Constructs an element in-place at the end of the vector.', kind: 'method' }
+]
 
 const STD_STRING_MEMBERS: CppMemberItem[] = [
     { name: 'length', snippet: 'length()', detail: 'size_t length() const', documentation: 'Returns the number of characters in the string.', kind: 'method' },
@@ -211,20 +228,156 @@ export function extractCppVariables(content: string): CppVariableInfo[] {
 }
 
 /**
- * Returns member completions when typing `<var>.` for known C++ string or stream variables.
+ * Extracts member fields and methods from C/C++ `struct` and `class` definitions.
  */
-export function getCppMemberSuggestions(identifier: string, declaredVars: CppVariableInfo[]): CppMemberItem[] {
+export function extractCppStructMembers(content: string): Map<string, CppMemberItem[]> {
+    const structs = new Map<string, CppMemberItem[]>()
+
+    const cleanContent = content
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/\/\/.*/g, '')
+        .replace(/^\s*#.*$/gm, '')
+        .replace(/"(?:\\.|[^"\\])*"/g, '""')
+        .replace(/'(?:\\.|[^'\\])*'/g, "''")
+
+    const SKIP_KEYWORDS = new Set([
+        'public', 'private', 'protected', 'return', 'if', 'else', 'for', 'while',
+        'switch', 'case', 'default', 'break', 'continue', 'typedef', 'using', 'friend', 'virtual', 'explicit'
+    ])
+
+    const headerRegex = /\b(?:struct|class)\s+([A-Za-z_][A-Za-z0-9_]*)[^{;]*\{/g
+    let match: RegExpExecArray | null
+
+    while ((match = headerRegex.exec(cleanContent)) !== null) {
+        const typeName = match[1]
+        let braceDepth = 1
+        let i = headerRegex.lastIndex
+        const bodyStart = i
+
+        while (i < cleanContent.length && braceDepth > 0) {
+            if (cleanContent[i] === '{') braceDepth++
+            else if (cleanContent[i] === '}') braceDepth--
+            i++
+        }
+
+        if (braceDepth !== 0) continue
+        const body = cleanContent.slice(bodyStart, i - 1)
+        const members = new Map<string, CppMemberItem>()
+
+        // Walk top-level statements inside the struct/class body (skipping method bodies)
+        let depth = 0
+        let stmt = ''
+        const processStmt = (raw: string, isMethodBody: boolean) => {
+            const trimmed = raw
+                .replace(/\b(?:public|private|protected)\s*:/g, '')
+                .trim()
+            if (!trimmed) return
+
+            // Method declaration or definition: e.g. `void display(int x)` or `int getBalance() const`
+            const methodMatch = trimmed.match(/^(?:(?:virtual|static|inline|const|constexpr)\s+)*([A-Za-z_][A-Za-z0-9_:<>]*[*&\s]+)+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)/)
+            if (methodMatch && !SKIP_KEYWORDS.has(methodMatch[2]) && methodMatch[2] !== typeName) {
+                const methodName = methodMatch[2]
+                const hasParams = methodMatch[3].trim().length > 0 && methodMatch[3].trim() !== 'void'
+                members.set(methodName, {
+                    name: methodName,
+                    snippet: hasParams ? `${methodName}(\${1})` : `${methodName}()`,
+                    detail: `${trimmed.replace(/\s+/g, ' ')}`,
+                    documentation: `Member method of ${typeName}.`,
+                    kind: 'method'
+                })
+                return
+            }
+
+            if (isMethodBody) return
+
+            // Field declaration(s): e.g. `int id`, `string name`, `double x, y`
+            const fieldMatch = trimmed.match(/^(?:(?:const|constexpr|static|mutable)\s+)*([A-Za-z_][A-Za-z0-9_:<>]*(?:\s+(?:int|long|double|char))?)\s+(.+)$/)
+            if (!fieldMatch) return
+            const fieldType = fieldMatch[1].trim()
+            if (SKIP_KEYWORDS.has(fieldType)) return
+
+            const parts = fieldMatch[2].split(',')
+            for (const part of parts) {
+                const nameMatch = part.trim().match(/^([*&]*\s*)([A-Za-z_][A-Za-z0-9_]*)(?:\s*(?:=|\{|\[|$))/)
+                if (nameMatch && !SKIP_KEYWORDS.has(nameMatch[2])) {
+                    const fieldName = nameMatch[2]
+                    members.set(fieldName, {
+                        name: fieldName,
+                        snippet: fieldName,
+                        detail: `${fieldType} ${fieldName}`,
+                        documentation: `Member field of ${typeName}.`,
+                        kind: 'property'
+                    })
+                }
+            }
+        }
+
+        for (let j = 0; j < body.length; j++) {
+            const ch = body[j]
+            if (ch === '{') {
+                if (depth === 0 && stmt.trim()) {
+                    processStmt(stmt, true)
+                    stmt = ''
+                }
+                depth++
+            } else if (ch === '}') {
+                depth = Math.max(0, depth - 1)
+                if (depth === 0) stmt = ''
+            } else if (ch === ';' && depth === 0) {
+                processStmt(stmt, false)
+                stmt = ''
+            } else if (depth === 0) {
+                stmt += ch
+            }
+        }
+
+        if (members.size > 0) {
+            structs.set(typeName, Array.from(members.values()))
+        }
+    }
+
+    return structs
+}
+
+/**
+ * Returns member completions when typing `<var>.`, `<arr>[i].`, or `<ptr>->`
+ * for known C++ string, stream, vector, or user-defined struct/class variables.
+ */
+export function getCppMemberSuggestions(
+    identifier: string,
+    declaredVars: CppVariableInfo[],
+    content?: string,
+    isSubscripted = false
+): CppMemberItem[] {
     if (['cin', 'cout', 'cerr', 'clog', 'wcin', 'wcout'].includes(identifier)) {
         return STD_STREAM_MEMBERS
     }
     const found = declaredVars.find((v) => v.name === identifier)
     if (!found) return []
-    const cleanType = found.type.replace(/[*&\s]/g, '')
+
+    let cleanType = found.type.replace(/^(?:struct|class)\s+/, '').replace(/[*&\s]/g, '')
+
+    const vectorMatch = cleanType.match(VECTOR_TYPE_REGEX)
+    if (vectorMatch) {
+        if (!isSubscripted) {
+            return STD_VECTOR_MEMBERS
+        }
+        // Unwrap element type when indexing into vector<T>, e.g. `customers[i].`
+        cleanType = vectorMatch[1].replace(/^(?:struct|class)\s+/, '').replace(/[*&\s]/g, '')
+    }
+
     if (STRING_TYPE_REGEX.test(cleanType)) {
         return STD_STRING_MEMBERS
     }
     if (STREAM_TYPE_REGEX.test(cleanType)) {
         return STD_STREAM_MEMBERS
+    }
+    if (content) {
+        const structs = extractCppStructMembers(content)
+        const structMembers = structs.get(cleanType)
+        if (structMembers && structMembers.length > 0) {
+            return structMembers
+        }
     }
     return []
 }

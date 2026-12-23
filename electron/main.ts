@@ -9,6 +9,7 @@ import { runCppcheckAnalysis, AnalyzeRequest } from './analyzer'
 import * as analytics from './analytics'
 import { initUpdater, isUpdateMandatoryActive } from './updater'
 import { extractLaunchTargets, type LaunchTargets } from './launchArgs'
+import { resolveRunLanguage } from './languageDetect'
 
 // Set app name BEFORE anything else for Windows taskbar
 app.name = 'CarbonCode'
@@ -890,44 +891,13 @@ ipcMain.handle('process:start', async (_, requestOrCode: RunRequest | string, le
         ? { language: 'cpp', code: requestOrCode, cppStandard: legacyCppStandard }
         : requestOrCode
 
-    // Safety: detect language from file extension
-    if (request.filePath) {
-        const lowerPath = request.filePath.toLowerCase()
-        if (lowerPath.endsWith('.java')) {
-            request.language = 'java'
-        } else if (lowerPath.endsWith('.c')) {
-            request.language = 'c'
-        } else if (lowerPath.endsWith('.py')) {
-            request.language = 'python'
-        }
-    }
+    // Resolve execution language: file extension is authoritative; content fallback only for unsaved buffers
+    request.language = resolveRunLanguage(request.language, request.filePath, request.code)
 
     if (request.language === 'plaintext') {
         return {
             success: false,
             error: 'Cannot run a text document. Switch to a C, C++, Java, or Python file to run.'
-        }
-    }
-
-    // Safety: detect Python or Java from code content if language was not set correctly
-    if (request.language !== 'java' && request.language !== 'c' && request.language !== 'python') {
-        const trimmed = request.code.trim()
-        if (
-            /^\s*import\s+java\./m.test(trimmed) ||
-            /\bpublic\s+class\b/.test(trimmed) ||
-            /\bextends\s+\w+/.test(trimmed) ||
-            /\bSystem\.out\./.test(trimmed) ||
-            /\bSystem\.in\./.test(trimmed)
-        ) {
-            request.language = 'java'
-        } else if (
-            /^\s*(def|class)\s+\w+.*:/m.test(trimmed) ||
-            /^\s*(import|from)\s+[a-zA-Z_]\w*/m.test(trimmed) ||
-            /\bprint\s*\(/.test(trimmed) ||
-            /\binput\s*\(/.test(trimmed) ||
-            /__name__\s*==\s*['"]__main__['"]/.test(trimmed)
-        ) {
-            request.language = 'python'
         }
     }
 

@@ -333,7 +333,7 @@ function Editor({
 
         // Enhanced C++ IntelliSense
         const cppProvider = monaco.languages.registerCompletionItemProvider('cpp', {
-            triggerCharacters: ['.'],
+            triggerCharacters: ['.', '>'],
             provideCompletionItems: (model, position) => {
                 const word = model.getWordUntilPosition(position);
                 const range = {
@@ -343,16 +343,17 @@ function Editor({
                     endColumn: word.endColumn
                 };
 
-                const userVars = extractCppVariables(model.getValue())
+                const fullCode = model.getValue()
+                const userVars = extractCppVariables(fullCode)
                 const beforeCursor = model.getValueInRange({
                     startLineNumber: position.lineNumber,
                     startColumn: 1,
                     endLineNumber: position.lineNumber,
                     endColumn: position.column
                 })
-                const dotMatch = beforeCursor.match(/([A-Za-z_][A-Za-z0-9_]*)\.[A-Za-z0-9_]*$/)
+                const dotMatch = beforeCursor.match(/([A-Za-z_][A-Za-z0-9_]*)(\s*\[[^\]]*\])?(?:\.|->)[A-Za-z0-9_]*$/)
                 if (dotMatch) {
-                    const memberItems = getCppMemberSuggestions(dotMatch[1], userVars)
+                    const memberItems = getCppMemberSuggestions(dotMatch[1], userVars, fullCode, Boolean(dotMatch[2]))
                     if (memberItems.length > 0) {
                         return {
                             suggestions: memberItems.map((m, idx) => ({

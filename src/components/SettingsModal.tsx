@@ -22,7 +22,7 @@ interface SettingsModalProps {
 function SettingsModal({ isVisible, onClose, settings, onUpdateSetting }: SettingsModalProps) {
     const [updateInfo, setUpdateInfo] = useState<UpdateInfo>({
         status: 'up-to-date',
-        currentVersion: '4.4.1'
+        currentVersion: '4.4.2'
     })
     const [isChecking, setIsChecking] = useState(false)
 
